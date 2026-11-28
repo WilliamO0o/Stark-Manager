@@ -31,8 +31,9 @@ devices, game saves and backups.
 
 ## 📌 Development Status
 
-A v0.4.2 compara backups locais de ROMs em modo somente leitura.
-Ela usa SHA-256 para identificar conteúdo idêntico em ROMs soltas e em
+A v0.4.3 corrige a compilação em checkouts limpos dos comandos
+`compare` e `formats`. A comparação de backups locais é somente leitura
+e usa SHA-256 para identificar conteúdo idêntico em ROMs soltas e em
 membros de arquivos ZIP e 7z suportados, amplia a identificação de
 formatos e reaproveita resultados válidos no cache após leituras parciais.
 A CLI também oferece diagnóstico do sistema, armazenamento e catálogo

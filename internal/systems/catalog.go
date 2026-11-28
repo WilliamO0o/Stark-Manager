@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/WilliamO0o/Stark-Manager/internal/library"
 )
 
 type Catalog struct {
@@ -115,4 +118,21 @@ func decodeCatalog(data string) ([]System, error) {
 		}
 		return nil, fmt.Errorf("conteúdo inesperado após systemList")
 	}
+}
+
+// ReadFormatCatalog parses a selected EmulationStation file without scanning libraries.
+func ReadFormatCatalog(filename string) ([]library.CatalogEntry, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	systems, err := decodeCatalog(string(data))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]library.CatalogEntry, 0, len(systems))
+	for _, system := range systems {
+		out = append(out, library.CatalogEntry{Name: system.Name, FullName: system.FullName, Path: system.Path, Extension: system.Extension})
+	}
+	return out, nil
 }

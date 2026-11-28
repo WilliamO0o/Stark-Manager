@@ -138,7 +138,8 @@ jogos, saves e mídias são refeitas com o inventário da atualização.
 
 Cada pasta concluída é salva em um JSON no subdiretório `stark-manager`
 de `os.UserCacheDir()`. A gravação substitui o resultado anterior
-atomicamente. Uma leitura parcial preserva o último resultado completo.
+atomicamente. Uma leitura parcial preserva o último resultado completo
+e salva separadamente os registros válidos que podem ser reaproveitados.
 Sem identidade confiável de volume, o resultado pode ser consultado,
 mas a classificação dos arquivos é refeita. Se o cache estiver
 indisponível, a leitura ao vivo continua.
@@ -163,3 +164,39 @@ separadamente. O cache separa as entradas por raiz e permanece fora das
 bibliotecas. A reutilização de classificações continua condicionada à
 identidade confiável do volume. Caminhos ausentes ou ilegíveis aparecem
 como pendências, e as outras pastas continuam sendo examinadas.
+
+## Comparar dois backups
+
+```bash
+stark compare --left "/dados/EASYROMS" --right "/dados/EEROMS"
+stark compare --left "/dados/EASYROMS" --right "/dados/EEROMS" --json
+```
+
+A comparação agrupa por pasta de sistema. A igualdade usa SHA-256 dos
+bytes das ROMs reconhecidas, inclusive membros de ZIP e 7z suportados.
+Um pacote com várias ROMs pode contribuir com vários conteúdos distintos.
+Possíveis versões são sugeridas pelo título normalizado, sem confirmar
+duplicatas. Arquivos auxiliares são comparados por categoria e caminho
+relativo. Playlists M3U e nomes que indicam discos são apresentados como
+candidatos multidisco, sem validar os componentes.
+
+A CLI reaproveita hashes no cache com identidade de volume e metadados
+válidos. Os arquivos auxiliares são inventariados sem leitura de conteúdo.
+A inspeção de ROM tem limite de 64 MiB de dados por arquivo ou pacote e
+preserva os limites dos ZIPs internos. Cobertura parcial, formatos
+desconhecidos e pacotes sem inspeção limitam as conclusões. Exclusividades
+refletem os conteúdos verificados.
+
+## Conferir formatos sem varrer backups
+
+`stark formats --catalog "/caminho/es_systems.cfg"` gera uma tabela
+por entrada do EmulationStation. Acrescente `--json` para leitura
+automatizada. A [tabela de referência](formatos.md) usa o catálogo público
+dArkOS RK3326. As regras por extensão identificam candidatos, sem
+validar o conteúdo. Auxiliares e imagens de disco sem contexto suficiente
+ficam fora da contagem de jogos.
+
+O cache mantém o último relatório completo e pode reaproveitar as
+classificações e hashes válidos de uma leitura parcial. O reaproveitamento
+confere identidade, caminho, tamanho, data de modificação e versão das
+regras. Hashes de pacotes também dependem do sistema esperado.
