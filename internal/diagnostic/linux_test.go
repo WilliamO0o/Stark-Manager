@@ -125,3 +125,19 @@ func assertValue[T comparable](t *testing.T, value *T, want T) {
 		t.Errorf("field = %v; want %v", *value, want)
 	}
 }
+
+func TestK36BatteryWithoutPresentAttribute(t *testing.T) {
+	report := collectBatteries(fstest.MapFS{
+		"sys/class/power_supply/battery/type":     {Data: []byte("Battery\n")},
+		"sys/class/power_supply/battery/capacity": {Data: []byte("88\n")},
+		"sys/class/power_supply/battery/status":   {Data: []byte("Discharging\n")},
+	})
+	if report.Status != "ok" || report.Data == nil || len(*report.Data) != 1 {
+		t.Fatalf("battery section: %+v", report)
+	}
+	battery := (*report.Data)[0]
+	if battery.Name != "battery" || battery.Status != "Discharging" || battery.Present != nil {
+		t.Fatalf("battery: %+v", battery)
+	}
+	assertValue(t, battery.CapacityPercent, uint64(88))
+}

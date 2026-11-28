@@ -80,3 +80,15 @@ Copyright (C) 2026 Will Stark (O Mestre da Impressão 3D)
 
 O Stark Manager é licenciado sob a GNU General Public License versão 3
 (GPL-3.0-only). O texto integral está no arquivo [LICENSE](LICENSE).
+
+## Navegador gráfico
+
+No Ubuntu com os headers de desenvolvimento do SDL2:
+
+```bash
+CGO_ENABLED=1 go run -tags sdl2 ./cmd/stark gui
+CGO_ENABLED=1 go run -tags sdl2 ./cmd/stark gui --demo
+```
+
+O [guia do navegador SDL2](docs/gui.md) descreve a compilação, os controles
+e a validação no K36.
