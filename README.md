@@ -31,9 +31,12 @@ devices, game saves and backups.
 
 ## 📌 Development Status
 
-A v0.4.1 permite inventariar bibliotecas locais de ROMs por caminho.
-Ela lê informações do sistema, RAM, baterias e dispositivos de bloco
-e apresenta um resumo em português ou um relatório JSON versionado.
+A v0.4.2 compara backups locais de ROMs em modo somente leitura.
+Ela usa SHA-256 para identificar conteúdo idêntico em ROMs soltas e em
+membros de arquivos ZIP e 7z suportados, amplia a identificação de
+formatos e reaproveita resultados válidos no cache após leituras parciais.
+A CLI também oferece diagnóstico do sistema, armazenamento e catálogo
+EmulationStation, com saída em texto ou JSON.
 
 ## Executar o diagnóstico
 
@@ -57,8 +60,9 @@ as fontes consultadas e os principais arquivos do projeto. Veja também o
 [roteiro de teste no Kinhank K36](docs/teste-k36.md), com compilação ARM64,
 transferência por SCP e execução por SSH.
 
-O [guia da biblioteca de ROMs](docs/biblioteca.md) descreve a varredura,
-a classificação inicial e os limites do inventário.
+O [guia da biblioteca de ROMs](docs/biblioteca.md) explica o inventário,
+a comparação de backups e o cache. A
+[tabela de formatos](docs/formatos.md) registra a cobertura por sistema.
 
 ## 👨‍💻 Developer
 

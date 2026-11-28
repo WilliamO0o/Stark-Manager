@@ -68,49 +68,57 @@ func sevenZipROMFormats(root fs.FS, name string) (romFormats, error) {
 }
 
 func inspect7z(reader io.ReaderAt, size int64) (romFormats, error) {
+	catalog, offset, err := read7zCatalog(reader, size)
+	if err != nil {
+		return nil, err
+	}
+	nested, pending := inspectNestedZIPs(reader, offset, catalog)
+	if catalog.unsupportedNested {
+		pending = errors.Join(pending, errors.New("pacote dentro de 7z não inspecionado"))
+	}
+	return append(catalog.formats, nested...), pending
+}
+
+func read7zCatalog(reader io.ReaderAt, size int64) (catalog7z, uint64, error) {
 	var signature [sevenZipHeaderSize]byte
 	if _, err := reader.ReadAt(signature[:], 0); err != nil {
-		return nil, err
+		return catalog7z{}, 0, err
 	}
 	if string(signature[:6]) != "7z\xbc\xaf\x27\x1c" || signature[6] != 0 ||
 		crc32.ChecksumIEEE(signature[12:]) != binary.LittleEndian.Uint32(signature[8:12]) {
-		return nil, errInvalid7z
+		return catalog7z{}, 0, errInvalid7z
 	}
 	offset := binary.LittleEndian.Uint64(signature[12:20])
 	length := binary.LittleEndian.Uint64(signature[20:28])
 	if length > maxIndexBytes {
-		return nil, errLimited7z
+		return catalog7z{}, 0, errLimited7z
 	}
 	if size < sevenZipHeaderSize || offset > uint64(size-sevenZipHeaderSize) ||
 		length > uint64(size-sevenZipHeaderSize)-offset {
-		return nil, errInvalid7z
+		return catalog7z{}, 0, errInvalid7z
 	}
 	if length == 0 && binary.LittleEndian.Uint32(signature[28:]) == 0 {
-		return nil, nil // A valid empty archive has no next header.
+		return catalog7z{}, 0, nil // A valid empty archive has no next header.
 	}
 	index := make([]byte, int(length))
 	if _, err := reader.ReadAt(index, sevenZipHeaderSize+int64(offset)); err != nil {
-		return nil, err
+		return catalog7z{}, 0, err
 	}
 	if crc32.ChecksumIEEE(index) != binary.LittleEndian.Uint32(signature[28:]) {
-		return nil, errInvalid7z
+		return catalog7z{}, 0, errInvalid7z
 	}
 	if len(index) == 0 {
-		return nil, errInvalid7z
+		return catalog7z{}, 0, errInvalid7z
 	}
 	if index[0] == idEncoded {
 		var err error
 		index, err = decode7zIndex(reader, offset, index[1:])
 		if err != nil {
-			return nil, err
+			return catalog7z{}, 0, err
 		}
 	}
 	catalog, err := inspect7zNames(index)
-	if err != nil {
-		return nil, err
-	}
-	nested, pending := inspectNestedZIPs(reader, offset, catalog)
-	return append(catalog.formats, nested...), pending
+	return catalog, offset, err
 }
 
 func decode7zIndex(reader io.ReaderAt, nextOffset uint64, index []byte) ([]byte, error) {
@@ -201,9 +209,11 @@ func open7zStream(codec coder7z, packed io.Reader, size, dictionaryLimit uint64)
 }
 
 type catalog7z struct {
-	streams streams7z
-	formats romFormats
-	zips    []nestedZIP
+	unsupportedNested bool
+	streams           streams7z
+	formats           romFormats
+	zips              []nestedZIP
+	roms              []nestedZIP
 }
 
 type nestedZIP struct {
@@ -314,10 +324,15 @@ func read7zFiles(c *cursor7z, catalog *catalog7z) {
 			continue
 		}
 		extension := strings.ToLower(path.Ext(name))
-		if knownROMExtension(extension) {
+		if knownROMExtension(extension) && !auxiliaryROMPath(name) {
 			catalog.formats.add(extension)
+			if possibleROM(extension) && !auxiliaryROMPath(name) {
+				catalog.roms = append(catalog.roms, entry)
+			}
 		} else if extension == ".zip" {
 			catalog.zips = append(catalog.zips, entry)
+		} else if extension == ".7z" || extension == ".rar" {
+			catalog.unsupportedNested = true
 		}
 	}
 	if n.err != nil || len(n.data) != 0 {

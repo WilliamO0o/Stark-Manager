@@ -58,6 +58,13 @@ func (d *nestedDecoder) read(reader io.ReaderAt, nextOffset uint64, streams stre
 	if entry.size > maxNestedZIPBytes {
 		return nil, errors.New("limite de tamanho do ZIP interno excedido")
 	}
+	return d.readEntry(reader, nextOffset, streams, entry)
+}
+
+func (d *nestedDecoder) readEntry(reader io.ReaderAt, nextOffset uint64, streams streams7z, entry nestedZIP) ([]byte, error) {
+	if entry.size == 0 {
+		return []byte{}, nil
+	}
 	if d.folder != entry.folder {
 		d.folder, d.pos = entry.folder, 0
 		d.stream, d.err = d.open(reader, nextOffset, streams)
@@ -143,7 +150,7 @@ func inspectInnerZIP(data []byte, entriesLeft *int) (romFormats, error) {
 			continue
 		}
 		extension := strings.ToLower(path.Ext(file.Name))
-		if knownROMExtension(extension) {
+		if knownROMExtension(extension) && !auxiliaryROMPath(file.Name) {
 			found.add(extension)
 		}
 		deeper = deeper || extension == ".zip" || extension == ".7z"

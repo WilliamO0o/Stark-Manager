@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"io/fs"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 )
 
 type UpdateOptions struct {
+	hashROMs bool
 	// Roots replaces automatic discovery when the list is nonempty.
 	Roots    []string
 	Cache    *Cache
@@ -72,6 +74,21 @@ func (s *scanner) updateFolders() {
 					s.previous = previous.Files
 				}
 			}
+			if !s.options.Force {
+				partial, err := readSnapshotFile(s.options.Cache.partialName(key), true)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					s.report.Limitations = append(s.report.Limitations, "cache parcial: "+err.Error())
+				}
+				if partial != nil && partial.RulesVersion == RulesVersion && partial.Path == job.name &&
+					partial.VolumeID == identity && (previous == nil || partial.ExaminedAt.After(previous.ExaminedAt)) {
+					if s.previous == nil {
+						s.previous = make(map[string]FileRecord)
+					}
+					for name, record := range partial.Files {
+						s.previous[name] = record
+					}
+				}
+			}
 		}
 		s.event("folder", nil)
 		pendingStart, portsStart := len(s.report.Pending), len(s.report.Ports)
@@ -107,8 +124,12 @@ func (s *scanner) updateFolders() {
 			result.Systems = append(result.Systems, item.result)
 		}
 		sort.Slice(result.Systems, func(i, j int) bool { return result.Systems[i].Paths[0] < result.Systems[j].Paths[0] })
-		if result.Complete && s.options.Cache != nil {
-			if err := s.options.Cache.save(key, result); err != nil {
+		if s.options.Cache != nil && (result.Complete || len(result.Files) != 0) {
+			snapshot := result
+			if !snapshot.Complete {
+				snapshot.Systems, snapshot.Ports = nil, nil
+			}
+			if err := s.options.Cache.save(key, snapshot); err != nil {
 				s.report.Limitations = append(s.report.Limitations, "cache: "+err.Error())
 			}
 		}
@@ -193,11 +214,15 @@ func (s *scanner) cachedFile(name string, mount *diagnostic.Mount, loc location)
 		previous.Size != info.Size() || !previous.Modified.Equal(info.ModTime()) {
 		return nil
 	}
-	return &fileResult{category: previous.Category, complete: true, check: previous.Check}
+	return &fileResult{category: previous.Category, complete: true, check: previous.Check, digests: previous.Digests, hashVersion: previous.HashVersion, hashPlatform: previous.HashPlatform}
 }
 
 func (s *scanner) rememberFile(name string, mount *diagnostic.Mount, loc location, result fileResult) {
 	if s.options.Cache == nil {
+		return
+	}
+	if !result.complete {
+		delete(s.current, name)
 		return
 	}
 	record, ok := s.current[name]
@@ -213,5 +238,6 @@ func (s *scanner) rememberFile(name string, mount *diagnostic.Mount, loc locatio
 		record = FileRecord{VolumeID: s.volumeID(mount), VolumePath: loc.root, Size: info.Size(), Modified: info.ModTime()}
 	}
 	record.Category, record.Check = result.category, result.check
+	record.Digests, record.HashVersion, record.HashPlatform = result.digests, result.hashVersion, result.hashPlatform
 	s.current[name] = record
 }

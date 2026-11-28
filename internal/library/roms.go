@@ -1,6 +1,9 @@
 package library
 
 import (
+	"archive/zip"
+	"errors"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -16,6 +19,7 @@ const (
 )
 
 type ROMCheck struct {
+	Issue             string   `json:"issue,omitempty"`
 	Path              string   `json:"path"`
 	Format            string   `json:"format"`
 	ROMExtensions     []string `json:"rom_extensions"`
@@ -32,6 +36,13 @@ var romSystemByExtension = map[string]string{
 	".gb": "gb", ".gbc": "gbc", ".gba": "gba",
 	".nes": "nes", ".fds": "nes", ".unf": "nes", ".unif": "nes",
 	".sfc": "snes", ".smc": "snes", ".swc": "snes", ".fig": "snes",
+	".n64": "n64", ".z64": "n64", ".v64": "n64", ".nds": "nds", ".vb": "virtualboy", ".vboy": "virtualboy",
+	".a26": "atari2600", ".a52": "atari5200", ".a78": "atari7800", ".lnx": "atarilynx",
+	".j64": "atarijaguar", ".jag": "atarijaguar", ".min": "pokemonmini",
+	".gg": "gamegear", ".sms": "mastersystem", ".sg": "sg-1000", ".32x": "sega32x",
+	".col": "coleco", ".vec": "vectrex", ".neo": "neogeo", ".sgx": "supergrafx",
+	".ssd": "bbcmicro", ".dsd": "bbcmicro", ".cpr": "gx4000", ".hdi": "pc98",
+	".z80": "zxspectrum", ".szx": "zxspectrum", ".sna": "zxspectrum",
 }
 
 // These extensions are used by more than one platform or for non-ROM files.
@@ -46,7 +57,7 @@ func (formats *romFormats) add(ext string) {
 }
 
 func knownROMExtension(ext string) bool {
-	return romSystemByExtension[ext] != "" || slices.Contains(ambiguousROMExtensions, ext)
+	return possibleROM(ext) || slices.Contains(ambiguousROMExtensions, ext)
 }
 
 func platformForFolder(folder string) string {
@@ -143,6 +154,9 @@ func sharedROMExtension(ext string, systems []CatalogEntry) bool {
 }
 
 func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fileResult) (ROMCheck, bool, bool) {
+	if auxiliaryROMPath(strings.TrimPrefix(name, s.active.name+"/")) {
+		return ROMCheck{}, false, true
+	}
 	ext := strings.ToLower(path.Ext(name))
 	if !knownROMExtension(ext) && ext != ".zip" && ext != ".7z" && ext != ".rar" {
 		return ROMCheck{}, false, true
@@ -164,6 +178,7 @@ func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fil
 	case ".7z":
 		inspector = sevenZipROMFormats
 	case ".rar":
+		check.Issue = "unsupported_package"
 		check.Limitations = append(check.Limitations, "pacote RAR não inspecionado")
 	default:
 		formats.add(ext)
@@ -172,6 +187,7 @@ func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fil
 	if inspector != nil {
 		if previous != nil && previous.check != nil && previous.check.Format == check.Format {
 			formats, complete = previous.check.ROMExtensions, previous.complete
+			check.Issue = previous.check.Issue
 			if !complete {
 				check.Limitations = append(check.Limitations, previous.check.Limitations...)
 			}
@@ -184,7 +200,8 @@ func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fil
 					formatName = "ZIP"
 				}
 				check.Limitations = append(check.Limitations, "inspeção incompleta do índice "+formatName+": "+readErr.Error())
-				s.pending(name, check.Limitations[0])
+				check.Issue = inspectionIssue(readErr)
+				s.packagePending(name, check.Issue, check.Limitations[0])
 				complete = false
 			}
 		}
@@ -197,10 +214,14 @@ func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fil
 		}
 		check.ROMExtensions = append(check.ROMExtensions, extension)
 		platform := romSystemByExtension[extension]
+		contextual := contextualROM(extension, expected.system)
+		if contextual {
+			platform = expected.system
+		}
 		if platform != "" && !slices.Contains(check.RecognizedSystems, platform) {
 			check.RecognizedSystems = append(check.RecognizedSystems, platform)
 		}
-		ambiguous = ambiguous || s.sharedExtensions[extension] || platform == ""
+		ambiguous = ambiguous || (!contextual && s.sharedExtensions[extension]) || platform == ""
 	}
 	slices.Sort(check.ROMExtensions)
 	slices.Sort(check.RecognizedSystems)
@@ -227,4 +248,17 @@ func (s *scanner) inspectROM(name string, mount *diagnostic.Mount, previous *fil
 		check.Comparison = ROMCompatible
 	}
 	return check, true, complete
+}
+
+func inspectionIssue(err error) string {
+	switch {
+	case strings.Contains(err.Error(), "profundidade"), strings.Contains(err.Error(), "pacote dentro"):
+		return "nested_package"
+	case errors.Is(err, errUnsupported7z), errors.Is(err, zip.ErrAlgorithm):
+		return "unsupported_package"
+	case errors.Is(err, zip.ErrFormat), errors.Is(err, zip.ErrChecksum), errors.Is(err, errInvalid7z), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "invalid_package"
+	default:
+		return "incomplete_inspection"
+	}
 }

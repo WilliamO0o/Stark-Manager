@@ -15,17 +15,20 @@ import (
 )
 
 // Bump RulesVersion when file classification or archive inspection changes.
-const RulesVersion = 1
+const RulesVersion = 3
 
 type Cache struct{ Dir string }
 
 type FileRecord struct {
-	VolumeID   string    `json:"volume_id"`
-	VolumePath string    `json:"volume_path"`
-	Size       int64     `json:"size"`
-	Modified   time.Time `json:"modified"`
-	Category   string    `json:"category"`
-	Check      *ROMCheck `json:"rom_check,omitempty"`
+	Digests      []ROMDigest `json:"rom_digests,omitempty"`
+	HashPlatform string      `json:"hash_platform,omitempty"`
+	HashVersion  int         `json:"hash_version,omitempty"`
+	VolumeID     string      `json:"volume_id"`
+	VolumePath   string      `json:"volume_path"`
+	Size         int64       `json:"size"`
+	Modified     time.Time   `json:"modified"`
+	Category     string      `json:"category"`
+	Check        *ROMCheck   `json:"rom_check,omitempty"`
 }
 
 type Snapshot struct {
@@ -49,7 +52,9 @@ func (c Cache) filename(key string) string {
 	return filepath.Join(c.Dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(key))))
 }
 
-func readSnapshot(name string) (*Snapshot, error) {
+func readSnapshot(name string) (*Snapshot, error) { return readSnapshotFile(name, false) }
+
+func readSnapshotFile(name string, partial bool) (*Snapshot, error) {
 	file, err := os.Open(name)
 	if err != nil {
 		return nil, err
@@ -59,7 +64,7 @@ func readSnapshot(name string) (*Snapshot, error) {
 	if err := json.NewDecoder(file).Decode(&snapshot); err != nil {
 		return nil, err
 	}
-	if !snapshot.Complete || snapshot.Path == "" || snapshot.ExaminedAt.IsZero() {
+	if (!partial && !snapshot.Complete) || snapshot.Path == "" || snapshot.ExaminedAt.IsZero() {
 		return nil, errors.New("inventário salvo inválido")
 	}
 	return &snapshot, nil
@@ -73,7 +78,14 @@ func (c Cache) load(key string) (*Snapshot, error) {
 	return snapshot, err
 }
 
+func (c Cache) partialName(key string) string { return c.filename(key) + ".partial" }
+
 func (c Cache) save(key string, snapshot Snapshot) error {
+	name := c.filename(key)
+	if !snapshot.Complete {
+		name = c.partialName(key)
+	}
+
 	if err := os.MkdirAll(c.Dir, 0700); err != nil {
 		return err
 	}
@@ -90,7 +102,7 @@ func (c Cache) save(key string, snapshot Snapshot) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), c.filename(key))
+	return os.Rename(file.Name(), name)
 }
 
 // Snapshots reads only the cache directory. It requires no mounted library.

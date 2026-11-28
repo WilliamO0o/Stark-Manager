@@ -17,7 +17,7 @@ import (
 	"github.com/WilliamO0o/Stark-Manager/internal/systems"
 )
 
-const version = "0.4.1"
+const version = "0.4.2"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -25,6 +25,8 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	usage := func(w io.Writer) {
+		fmt.Fprintln(w, "     stark formats [--catalog PATH] [--json]")
+		fmt.Fprintln(w, "Uso: stark compare --left PATH --right PATH [--json]")
 		fmt.Fprintln(w, "Uso: stark {status|storage|systems} [--json]")
 		fmt.Fprintln(w, "     stark library [sistema] [--root PATH]... [--json] [--refresh]\n     stark library {cache|warnings} [sistema] [--json]")
 	}
@@ -33,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var filter, libraryMode string
 	var force bool
 	var roots []string
+	var left, right, formatCatalog string
 	if len(args) > 0 {
 		switch args[0] {
 		case "-h", "--help", "help":
@@ -76,10 +79,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 					return 2
 				}
 			}
-		case "status", "storage", "systems":
+		case "status", "storage", "systems", "compare", "formats":
 			flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 			flags.SetOutput(stderr)
 			flags.Usage = func() { fmt.Fprintf(stderr, "Uso: stark %s [--json]\n", args[0]) }
+			if args[0] == "compare" {
+				flags.Usage = func() { fmt.Fprintln(stderr, "Uso: stark compare --left PATH --right PATH [--json]") }
+				flags.StringVar(&left, "left", "", "backup à esquerda")
+				flags.StringVar(&right, "right", "", "backup à direita")
+			}
+			if args[0] == "formats" {
+				flags.StringVar(&formatCatalog, "catalog", "/etc/emulationstation/es_systems.cfg", "arquivo es_systems.cfg")
+			}
 			flags.BoolVar(&asJSON, "json", false, "exibe o relatório JSON")
 			if err := flags.Parse(args[1:]); err != nil {
 				if err == flag.ErrHelp {
@@ -107,7 +118,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	encoder := json.NewEncoder(stdout)
 	encoder.SetIndent("", "  ")
 	var err error
-	if len(args) > 0 && args[0] == "systems" {
+	if len(args) > 0 && args[0] == "formats" {
+		var entries []library.CatalogEntry
+		entries, err = systems.ReadFormatCatalog(formatCatalog)
+		if err == nil {
+			rows := library.Coverage(entries)
+			if asJSON {
+				err = encoder.Encode(rows)
+			} else {
+				err = presentation.WriteFormatCoverage(stdout, rows)
+			}
+		}
+	} else if len(args) > 0 && args[0] == "systems" {
 		home, _ := os.UserHomeDir()
 		report := systems.Collect(root, diagnostic.CollectStorage(root, os.Lstat), os.Lstat, home, os.Getenv("XDG_CONFIG_HOME"))
 		if asJSON {
@@ -115,6 +137,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		} else {
 			err = presentation.WriteSystems(stdout, report)
 		}
+	} else if len(args) > 0 && args[0] == "compare" {
+		err = runCompare(root, stdout, encoder, left, right, asJSON)
 	} else if len(args) > 0 && args[0] == "library" {
 		err = runLibrary(root, stdout, stderr, encoder, filter, libraryMode, asJSON, force, roots)
 	} else if len(args) > 0 && args[0] == "storage" {
@@ -223,4 +247,30 @@ func resolveCachePath(name string) string {
 		return name
 	}
 	return filepath.Join(resolveCachePath(parent), filepath.Base(name))
+}
+
+func runCompare(root fs.FS, stdout io.Writer, encoder *json.Encoder, left, right string, asJSON bool) error {
+	storage := diagnostic.CollectStorage(root, nil)
+	home, _ := os.UserHomeDir()
+	catalog := systems.LibraryCatalog(root, home, os.Getenv("XDG_CONFIG_HOME"))
+	options := library.UpdateOptions{VolumeID: library.LocalVolumeID}
+	base, cacheErr := os.UserCacheDir()
+	if cacheErr == nil {
+		cache := library.Cache{Dir: filepath.Join(base, "stark-manager")}
+		cacheErr = validateCachePath(cache.Dir, storage)
+		if cacheErr == nil {
+			options.Cache = &cache
+		}
+	}
+	report, err := library.Compare(root, storage, os.Lstat, left, right, options, catalog...)
+	if err != nil {
+		return err
+	}
+	if cacheErr != nil {
+		report.Inventory.Limitations = append(report.Inventory.Limitations, "cache: "+cacheErr.Error())
+	}
+	if asJSON {
+		return encoder.Encode(report)
+	}
+	return presentation.WriteComparison(stdout, report)
 }

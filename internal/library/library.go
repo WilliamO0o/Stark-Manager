@@ -49,11 +49,12 @@ type System struct {
 }
 
 type ClassifiedFile struct {
-	Path           string    `json:"path"`
-	Category       string    `json:"category"`
-	Format         string    `json:"format,omitempty"`
-	ExpectedSystem string    `json:"expected_system,omitempty"`
-	ROMCheck       *ROMCheck `json:"rom_check,omitempty"`
+	Digests        []ROMDigest `json:"rom_digests,omitempty"`
+	Path           string      `json:"path"`
+	Category       string      `json:"category"`
+	Format         string      `json:"format,omitempty"`
+	ExpectedSystem string      `json:"expected_system,omitempty"`
+	ROMCheck       *ROMCheck   `json:"rom_check,omitempty"`
 }
 
 type Game struct {
@@ -67,6 +68,7 @@ type Related struct {
 }
 
 type Pending struct {
+	Kind   string `json:"kind,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
 }
@@ -91,9 +93,12 @@ type group struct {
 }
 
 type fileResult struct {
-	category string
-	complete bool
-	check    *ROMCheck
+	digests      []ROMDigest
+	hashVersion  int
+	hashPlatform string
+	category     string
+	complete     bool
+	check        *ROMCheck
 }
 
 type scanner struct {
@@ -305,6 +310,7 @@ func (s *scanner) recordFile(system, name, previousVolume string, regular bool) 
 			category = classify(system, name)
 		}
 		if check, applicable, checked := s.inspectROM(name, mount, cached); applicable {
+			category = classify(system, name)
 			inspected = &check
 			item.result.ROMChecks = append(item.result.ROMChecks, check)
 			complete = checked
@@ -316,11 +322,38 @@ func (s *scanner) recordFile(system, name, previousVolume string, regular bool) 
 		}
 	}
 	result := fileResult{category: category, complete: complete, check: inspected}
+	if cached != nil {
+		result.digests, result.hashVersion, result.hashPlatform = cached.digests, cached.hashVersion, cached.hashPlatform
+		if inspected == nil || result.hashPlatform != inspected.ExpectedSystem {
+			result.digests, result.hashVersion = nil, 0
+		}
+	}
+	if s.options.hashROMs && category == "games" && result.hashVersion != hashVersion {
+		var err error
+		result.digests, err = hashROMs(s.root, name, inspected.ExpectedSystem)
+		if record, ok := s.current[name]; err == nil && ok {
+			info, statErr := s.lstat(name)
+			switch {
+			case statErr != nil:
+				err = statErr
+				result.digests = nil
+			case info.Size() != record.Size || !info.ModTime().Equal(record.Modified):
+				err = errors.New("arquivo alterado durante a leitura")
+				result.digests = nil
+			}
+		}
+		if err != nil {
+			s.packagePending(name, inspectionIssue(err), "SHA-256: "+err.Error())
+			complete, result.complete = false, false
+		} else {
+			result.hashVersion, result.hashPlatform = hashVersion, inspected.ExpectedSystem
+		}
+	}
 	s.files[loc] = result
 	s.rememberFile(name, mount, loc, result)
 	item.result.Files = append(item.result.Files, ClassifiedFile{
 		Path: name, Category: category, Format: strings.TrimPrefix(strings.ToLower(path.Ext(name)), "."),
-		ExpectedSystem: s.expectedROM(name).system, ROMCheck: inspected,
+		ExpectedSystem: s.expectedROM(name).system, ROMCheck: inspected, Digests: result.digests,
 	})
 	item.result.Counts[category]++
 	switch category {
@@ -369,4 +402,8 @@ func (s *scanner) newGroup(system string, partition, device *string) *group {
 
 func (s *scanner) pending(name, reason string) {
 	s.report.Pending = append(s.report.Pending, Pending{Path: name, Reason: reason})
+}
+
+func (s *scanner) packagePending(name, kind, reason string) {
+	s.report.Pending = append(s.report.Pending, Pending{Path: name, Kind: kind, Reason: reason})
 }

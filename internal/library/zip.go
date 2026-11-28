@@ -41,7 +41,7 @@ func zipROMFormats(root fs.FS, name string) (romFormats, error) {
 		if !entry.Mode().IsRegular() {
 			continue
 		}
-		if knownROMExtension(extension) {
+		if knownROMExtension(extension) && !auxiliaryROMPath(entry.Name) {
 			formats.add(extension)
 		}
 		nested = nested || extension == ".zip" || extension == ".7z" || extension == ".rar"
