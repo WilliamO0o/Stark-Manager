@@ -18,9 +18,10 @@ import (
 )
 
 type screen struct {
-	r    *sdl.Renderer
-	font *sdl.Texture
-	x    int32
+	r       *sdl.Renderer
+	font    *sdl.Texture
+	x       int32
+	version string
 }
 
 type ink [3]uint8
@@ -203,6 +204,10 @@ func (s screen) drawHome(position float64, demoOnly bool, elapsed time.Duration)
 	s.box(0, 402, 640, 1, rule)
 	s.text(24, 418, 1, white, "Esquerda / direita: navegar")
 	s.text(24, 444, 1, muted, "A / Enter: abrir    B / Esc: sair")
+	if s.version != "" {
+		label := "v" + s.version
+		s.text(616-int32(len(label))*7, 458, 1, muted, label)
+	}
 }
 
 func (s screen) draw(d demo, elapsed time.Duration) {

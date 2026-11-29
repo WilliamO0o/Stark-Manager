@@ -66,6 +66,7 @@ func Run(log io.Writer, options Options) (err error) {
 		return err
 	}
 	defer screen.font.Destroy()
+	screen.version = options.Version
 
 	input := controls{devices: map[sdl.JoystickID]*controller{}, log: log, debug: options.Debug}
 	defer input.close()

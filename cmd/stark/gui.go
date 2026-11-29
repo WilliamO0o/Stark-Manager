@@ -76,7 +76,7 @@ func configureGUI(options *gui.Options, root fs.FS, cliRoots []string) {
 		return gui.StorageCards(root, diagnostic.CollectStorage(root, os.Lstat), gui.MountedUsage)
 	}
 	options.System = func() []gui.StorageCard {
-		return gui.SystemCards(diagnostic.Collect(root, runtime.GOARCH), gui.MountedUsage("/"), gui.ExternalPower(root))
+		return append([]gui.StorageCard{{Kind: "Stark Manager", Title: "v" + version}}, gui.SystemCards(diagnostic.Collect(root, runtime.GOARCH), gui.MountedUsage("/"), gui.ExternalPower(root))...)
 	}
 	options.Diagnose = func(tab int) string {
 		var out strings.Builder

@@ -11,6 +11,7 @@ import (
 
 // Options supplies inventory operations without coupling SDL to the filesystem.
 type Options struct {
+	Version     string
 	Demo, Debug bool
 	Load        func() library.BrowserInventory
 	Refresh     func(context.Context, string, string, func(library.Event)) library.Report

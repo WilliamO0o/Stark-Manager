@@ -18,7 +18,7 @@ import (
 	"github.com/WilliamO0o/Stark-Manager/internal/systems"
 )
 
-const version = "0.4.3"
+const version = "0.5.2"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -315,7 +315,7 @@ func runGUI(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	options := gui.Options{Demo: *demo, Debug: *debug}
+	options := gui.Options{Version: version, Demo: *demo, Debug: *debug}
 	if !*demo {
 		configureGUI(&options, os.DirFS("/"), roots)
 	}

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Stark Manager
+Comment=Inventário e diagnóstico de bibliotecas
+Exec=/usr/bin/stark gui
+Terminal=false
+Categories=Utility;
