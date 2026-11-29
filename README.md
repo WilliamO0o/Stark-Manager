@@ -5,6 +5,13 @@ Linux-based retro handheld consoles.
 
 O Stark Manager foi criado por Will Stark (O Mestre da Impressão 3D).
 
+## Baixar Stark Manager v0.5.3
+
+- [Kinhank K36 / ARM64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/stark-manager-v0.5.3-k36-arm64.zip)
+- [Ubuntu / AMD64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/stark-manager_0.5.3_amd64.deb)
+- [Checksums SHA-256](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/SHA256SUMS)
+- [Notas e instruções](https://github.com/WilliamO0o/Stark-Manager/releases/tag/v0.5.3)
+
 ## 🎯 Project Goals
 
 Create an intuitive tool to manage games, storage
