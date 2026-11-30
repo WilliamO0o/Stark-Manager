@@ -427,3 +427,35 @@ func TestPackagePresentationAndSaveFilters(t *testing.T) {
 		t.Fatalf("mixed files: %+v", got)
 	}
 }
+
+func TestStartupCatalogOnlyScansPendingOnlineFolders(t *testing.T) {
+	scanned := make(chan string, 3)
+	folders := []library.BrowserFolder{
+		{System: "gb", Path: "/roms/gb", Identified: true, NeedsCatalog: true},
+		{System: "gba", Path: "/roms/gba", Identified: true, Snapshot: &library.Snapshot{Complete: true}},
+		{System: "nes", Path: "/roms/nes", Identified: true, NeedsCatalog: true, Offline: true},
+	}
+	load := func() LibraryView {
+		return LibraryView{Root: "/roms", Inventory: library.BrowserInventory{Examined: []string{"/roms"}, Folders: folders},
+			Scan: func(_ context.Context, path string, _ bool, _ func(library.CatalogProgress)) (library.Snapshot, error) {
+				scanned <- path
+				return library.Snapshot{Path: path, Complete: true}, nil
+			}}
+	}
+	b := openBrowser(Options{Load: load})
+	defer b.close()
+	b.autoCatalog = true
+	pollUntil(t, b, func() bool { return !b.state.busy })
+	if len(scanned) != 1 || <-scanned != "/roms/gb" || b.autoCatalog {
+		t.Fatal("startup should catalog only the pending online folder, once")
+	}
+
+	cancelled := openBrowser(Options{Load: load})
+	defer cancelled.close()
+	cancelled.autoCatalog = true
+	cancelled.cancelRefresh()
+	pollUntil(t, cancelled, func() bool { return !cancelled.state.busy })
+	if len(scanned) != 0 || cancelled.autoCatalog || cancelled.task != nil || len(cancelled.state.rows) != len(folders) {
+		t.Fatal("canceling during cache loading should keep the inventory without starting a queue")
+	}
+}

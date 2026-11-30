@@ -172,11 +172,16 @@ func (s screen) drawNavigation(n navigation, now time.Time, elapsed time.Duratio
 	if n.browser != nil {
 		d := n.browser.state
 		libraryVisible := n.inLibrary && n.page == 0 && n.picker == nil
-		if d.activePath != "" || d.inspecting || libraryVisible {
+		loadingCache := n.browser.loading && n.browser.autoCatalog
+		if d.activePath != "" || d.inspecting || libraryVisible || loadingCache {
 			s.x = 0
 			s.box(0, 458, 640, 22, panel)
 			s.drawLibraryStatus(d)
-			if !d.cancelling && (d.activePath != "" || d.inspecting) && (!libraryVisible || d.expanded) {
+			if loadingCache && !d.cancelling {
+				s.box(0, 478, 640, 2, rule)
+			}
+			if !d.cancelling && (d.activePath != "" || d.inspecting || loadingCache) &&
+				(!libraryVisible || d.expanded || loadingCache) {
 				s.box(412, 436, 204, 16, panel)
 				s.text(420, 437, 1, muted, "C/Start: cancelar análise")
 			}

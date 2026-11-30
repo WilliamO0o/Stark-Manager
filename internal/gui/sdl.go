@@ -78,6 +78,9 @@ func Run(log io.Writer, options Options) (err error) {
 	if options.Demo {
 		nav.selected, nav.page, nav.inLibrary, nav.carouselTo = 2, 2, true, 2
 		nav.demoBrowser = openBrowser(options)
+	} else {
+		nav.browser = openBrowser(options)
+		nav.browser.autoCatalog = true
 	}
 	start := time.Now()
 	for {

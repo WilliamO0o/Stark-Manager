@@ -40,6 +40,7 @@ type browser struct {
 	loaded          chan loadResult
 	view            LibraryView
 	loading, prompt bool
+	autoCatalog     bool
 	previousRoots   []string
 	task            *catalogTask
 	stopping        <-chan struct{}
@@ -178,9 +179,9 @@ func (b *browser) canRefreshFolder() bool {
 }
 
 func (b *browser) cancelRefresh() {
-	if b.loading && b.state.inspecting {
+	if b.loading && (b.state.inspecting || b.autoCatalog) {
 		b.state.cancelling = true
-		b.state.status = "Cancelando análise de pacotes"
+		b.state.status = "Cancelando análise"
 	}
 	if b.task != nil {
 		b.task.cancel()
@@ -246,6 +247,8 @@ func (b *browser) nextFolder() {
 func (b *browser) applyView(result loadResult) {
 	d := &b.state
 	cancelledBeforeStart := result.inspect && d.cancelling
+	autoCatalog := b.autoCatalog && !d.cancelling
+	b.autoCatalog = false
 	b.loading, d.busy, d.cancelling, d.inspecting = false, false, false, false
 	if cancelledBeforeStart {
 		d.status = "Análise de pacotes cancelada"
@@ -291,7 +294,8 @@ func (b *browser) applyView(result loadResult) {
 		d.rows = append(d.rows, inventoryRow(folder))
 		folder.Snapshot = nil
 		b.view.Inventory.Folders[i].Snapshot = nil
-		if !folder.Offline && result.inspect && (result.folder == "" || result.folder == folder.Path) {
+		inScope := result.inspect && (result.folder == "" || result.folder == folder.Path)
+		if !folder.Offline && (inScope || autoCatalog && folder.NeedsCatalog) {
 			switch {
 			case folder.Auxiliary:
 				auxiliary = append(auxiliary, folder)

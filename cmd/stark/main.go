@@ -18,7 +18,7 @@ import (
 	"github.com/WilliamO0o/Stark-Manager/internal/systems"
 )
 
-const version = "0.5.3"
+const version = "0.5.4"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

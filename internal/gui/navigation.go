@@ -142,7 +142,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 		}
 		return false
 	}
-	if a == cancelAnalysis && n.browser != nil && (n.browser.state.inspecting || n.browser.task != nil) {
+	if a == cancelAnalysis && n.browser != nil && (n.browser.autoCatalog || n.browser.state.inspecting || n.browser.task != nil) {
 		n.browser.cancelRefresh()
 		return false
 	}
