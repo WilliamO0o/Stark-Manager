@@ -59,6 +59,24 @@ func DiscoverRoots(storage diagnostic.StorageReport, mountAt func(string) *diagn
 	return result
 }
 
+// Keep the conventional primary path ahead of secondary and nested mounts.
+func primaryRoots(candidates []RootCandidate) []RootCandidate {
+	result := make([]RootCandidate, 0, len(candidates))
+	for _, name := range []string{"/roms", "/roms2"} {
+		for _, candidate := range candidates {
+			if candidate.Path == name {
+				result = append(result, candidate)
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if candidate.Path != "/roms" && candidate.Path != "/roms2" {
+			result = append(result, candidate)
+		}
+	}
+	return result
+}
+
 // UnexaminedCards identifies detected card storage without a linked visible mount.
 func UnexaminedCards(root fs.FS, storage diagnostic.StorageReport) []NotExamined {
 	result := []NotExamined{}

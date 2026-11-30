@@ -30,9 +30,20 @@ func portItem(name string, mount *diagnostic.Mount) PortItem {
 	return PortItem{Path: name, Partition: mount.Partition, Device: mount.Device, MountTarget: mount.Target}
 }
 
+func portFileCategory(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".sh":
+		return "launcher"
+	case ".xml", ".json", ".ini", ".toml", ".yaml", ".yml":
+		return "metadata"
+	}
+	return "unknown"
+}
+
 func (s *scanner) scanPorts(name string, entries []CatalogEntry) {
 	mount := s.scanMount(name, s.active.source)
 	if mount == nil || mount.Filesystem == "autofs" {
+		s.sizeIncomplete = true
 		s.pending(name, "origem de Ports indisponível ou automontagem")
 		return
 	}
@@ -45,8 +56,12 @@ func (s *scanner) scanPorts(name string, entries []CatalogEntry) {
 }
 
 func (s *scanner) walkPorts(inventory *PortInventory, name string, mount *diagnostic.Mount, ancestors map[location]bool) {
+	if s.cancelled() {
+		return
+	}
 	loc := s.sourceLocation(mount, name)
 	if ancestors[loc] {
+		s.sizeIncomplete = true
 		s.pending(name, "ciclo de diretórios em Ports")
 		return
 	}
@@ -55,22 +70,28 @@ func (s *scanner) walkPorts(inventory *PortInventory, name string, mount *diagno
 
 	entries, err := s.listFolder(name, loc)
 	if err != nil {
+		s.sizeIncomplete = true
 		s.pending(name, err.Error())
 	} else if name == s.active.name && len(entries) == 0 {
 		s.folderEmpty = true
 	}
 	for _, entry := range entries {
+		if s.cancelled() {
+			return
+		}
 		if !entry.IsDir() {
 			s.noteFile()
 		}
 		ext := strings.ToLower(path.Ext(entry.Name()))
-		launcher := ext == ".sh"
-		metadata := ext == ".xml" || ext == ".json" || ext == ".ini" || ext == ".toml" || ext == ".yaml" || ext == ".yml"
-		launcher = launcher && entry.Type().IsRegular()
-		metadata = metadata && entry.Type().IsRegular()
 		child := path.Join(name, entry.Name())
+		category := "unknown"
+		if entry.Type().IsRegular() {
+			category = portFileCategory(child)
+		}
+		launcher, metadata := category == "launcher", category == "metadata"
 		childMount := s.scanMount(child, s.active.source)
 		if childMount == nil || childMount.Filesystem == "autofs" {
+			s.sizeIncomplete = true
 			s.pending(child, "origem de Ports indisponível ou automontagem")
 			continue
 		}
@@ -79,11 +100,8 @@ func (s *scanner) walkPorts(inventory *PortInventory, name string, mount *diagno
 		s.portEntries[loc] = true
 		item := portItem(child, childMount)
 		if !entry.IsDir() && !seen {
-			category := "unknown"
-			if launcher {
-				category = "launcher"
-			} else if metadata {
-				category = "metadata"
+			if entry.Type().IsRegular() {
+				s.measureFile(child, category)
 			}
 			inventory.Files = append(inventory.Files, ClassifiedFile{Path: child, Category: category, Format: strings.TrimPrefix(ext, ".")})
 		}

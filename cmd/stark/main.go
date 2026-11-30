@@ -12,12 +12,13 @@ import (
 	"strings"
 
 	"github.com/WilliamO0o/Stark-Manager/internal/diagnostic"
+	"github.com/WilliamO0o/Stark-Manager/internal/gui"
 	"github.com/WilliamO0o/Stark-Manager/internal/library"
 	"github.com/WilliamO0o/Stark-Manager/internal/presentation"
 	"github.com/WilliamO0o/Stark-Manager/internal/systems"
 )
 
-const version = "0.4.3"
+const version = "0.5.3"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -25,6 +26,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	usage := func(w io.Writer) {
+		fmt.Fprintln(w, "     stark gui [--demo | --k36 | --root PATH] [--debug-input]")
 		fmt.Fprintln(w, "     stark formats [--catalog PATH] [--json]")
 		fmt.Fprintln(w, "Uso: stark compare --left PATH --right PATH [--json]")
 		fmt.Fprintln(w, "Uso: stark {status|storage|systems} [--json]")
@@ -41,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		case "-h", "--help", "help":
 			usage(stdout)
 			return 0
+		case "gui":
+			return runGUI(args[1:], stdout, stderr)
 		case "library":
 			libraryArgs := args[1:]
 			if len(libraryArgs) > 0 && (libraryArgs[0] == "cache" || libraryArgs[0] == "warnings") {
@@ -211,14 +215,22 @@ func runLibrary(root fs.FS, stdout, stderr io.Writer, encoder *json.Encoder, fil
 	return presentation.WriteLibrary(stdout, report)
 }
 
-func validateCachePath(dir string, storage diagnostic.StorageReport) error {
+func validateCachePath(dir string, storage diagnostic.StorageReport, extraRoots ...string) error {
 	resolved := resolveCachePath(dir)
 	mountAt := storage.MountLookup()
 	cacheMount := mountAt(resolved)
 	if cacheMount != nil && cacheMount.Device != nil && strings.HasPrefix(*cacheMount.Device, "mmcblk") {
 		return fmt.Errorf("diretório de cache em dispositivo MMC")
 	}
-	for _, root := range library.DiscoverRoots(storage, mountAt) {
+	roots := library.DiscoverRoots(storage, mountAt)
+	for _, name := range extraRoots {
+		absolute, err := filepath.Abs(name)
+		if err != nil {
+			return err
+		}
+		roots = append(roots, library.RootCandidate{Path: resolveCachePath(absolute)})
+	}
+	for _, root := range roots {
 		if cacheMount != nil {
 			if libraryMount := mountAt(root.Path); libraryMount != nil && cacheMount.MajorMinor == libraryMount.MajorMinor {
 				volumeCache := filepath.Join(cacheMount.Root, strings.TrimPrefix(resolved, cacheMount.Target))
@@ -229,13 +241,17 @@ func validateCachePath(dir string, storage diagnostic.StorageReport) error {
 			}
 		}
 		for _, folder := range []string{root.Path, resolveCachePath(root.Path)} {
-			if resolved == folder || strings.HasPrefix(resolved, folder+"/") ||
-				dir == folder || strings.HasPrefix(dir, folder+"/") {
+			if pathWithin(folder, resolved) || pathWithin(folder, dir) {
 				return fmt.Errorf("diretório de cache dentro de uma biblioteca de ROMs")
 			}
 		}
 	}
 	return nil
+}
+
+func pathWithin(folder, name string) bool {
+	relative, err := filepath.Rel(folder, name)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func resolveCachePath(name string) string {
@@ -273,4 +289,63 @@ func runCompare(root fs.FS, stdout io.Writer, encoder *json.Encoder, left, right
 		return encoder.Encode(report)
 	}
 	return presentation.WriteComparison(stdout, report)
+}
+
+func runGUI(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("gui", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprintln(stdout, "Uso: stark gui [--demo | --k36 | --root PATH] [--debug-input]") }
+	demo := flags.Bool("demo", false, "abre a interface com dados ficticios")
+	k36 := flags.Bool("k36", false, "descobre a biblioteca principal do K36")
+	debug := flags.Bool("debug-input", false, "registra eventos de controle no stderr")
+	var folder string
+	flags.Func("root", "biblioteca temporária de desenvolvimento", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("caminho de biblioteca vazio")
+		}
+		if folder != "" {
+			return fmt.Errorf("a GUI aceita apenas uma biblioteca temporária")
+		}
+		folder = value
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if (*demo && *k36) || (folder != "" && (*demo || *k36)) || flags.NArg() != 0 {
+		flags.Usage()
+		return 2
+	}
+	options := gui.Options{Version: version, Demo: *demo, Debug: *debug}
+	if !*demo {
+		configureGUI(&options, os.DirFS("/"), folder, *k36)
+	}
+	if err := gui.Run(stderr, options); err != nil {
+		fmt.Fprintln(stderr, "stark:", err)
+		return 1
+	}
+	return 0
+}
+
+// guiInventoryInputs is called on the inventory worker so discovery never blocks SDL.
+func guiInventoryInputs(root fs.FS, roots []string) (diagnostic.StorageReport, library.UpdateOptions, []library.CatalogEntry, error) {
+	storage := diagnostic.CollectStorage(root, nil)
+	options := library.UpdateOptions{Roots: roots, VolumeID: library.LocalVolumeID}
+	base, err := os.UserCacheDir()
+	if err == nil {
+		cache := library.Cache{Dir: filepath.Join(base, "stark-manager")}
+		err = validateCachePath(cache.Dir, storage, roots...)
+		if err == nil {
+			err = validateCachePath(filepath.Join(cache.Dir, "catalog"), storage, roots...)
+		}
+		if err == nil {
+			options.Cache = &cache
+		}
+	}
+	home, _ := os.UserHomeDir()
+	catalog := systems.LibraryCatalog(root, home, os.Getenv("XDG_CONFIG_HOME"))
+	return storage, options, catalog, err
 }

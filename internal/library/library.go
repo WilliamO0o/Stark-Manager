@@ -102,6 +102,9 @@ type fileResult struct {
 }
 
 type scanner struct {
+	sizeIncomplete   bool
+	sizes            Sizes
+	browsing         bool
 	root             fs.FS
 	lstat            func(string) (fs.FileInfo, error)
 	mountAt          func(string) *diagnostic.Mount
@@ -151,14 +154,7 @@ func Update(root fs.FS, storage diagnostic.StorageReport, lstat func(string) (fs
 	for extension := range romSystemByExtension {
 		s.sharedExtensions[extension] = sharedROMExtension(extension, catalog)
 	}
-	if len(options.Roots) > 0 {
-		s.discoverLocalSources()
-	} else {
-		s.report.NotExamined = UnexaminedCards(root, storage)
-		for _, candidate := range DiscoverRoots(storage, s.mountAt) {
-			s.scanRoot(candidate, nil)
-		}
-	}
+	s.discover(storage)
 	s.updateFolders()
 	for _, item := range s.groups {
 		if s.report.Filter != "" && item.result.Name != s.report.Filter {
@@ -178,7 +174,42 @@ func Update(root fs.FS, storage diagnostic.StorageReport, lstat func(string) (fs
 	return s.report
 }
 
+func (s *scanner) discover(storage diagnostic.StorageReport) {
+	if len(s.options.Roots) > 0 {
+		s.discoverLocalSources()
+	} else {
+		s.report.NotExamined = UnexaminedCards(s.root, storage)
+		candidates := DiscoverRoots(storage, s.mountAt)
+		if s.options.PrimaryOnly {
+			candidates = primaryRoots(candidates)
+		}
+		for _, candidate := range candidates {
+			if s.options.automaticRoot != "" && s.options.automaticRoot != candidate.Path {
+				continue
+			}
+			s.scanRoot(candidate, nil)
+			if s.options.PrimaryOnly && len(s.report.Examined) != 0 {
+				break
+			}
+		}
+	}
+}
+
 func (s *scanner) scanRoot(candidate RootCandidate, source *LocalSource) {
+	if s.cancelled() {
+		return
+	}
+	if s.options.Folder != "" && path.Dir(s.options.Folder) != candidate.Path {
+		return
+	}
+	if s.options.directRoots {
+		if err := directCatalogPath(s.lstat, path.Dir(candidate.Path)); err != nil {
+			if candidate.Observed || !errors.Is(err, fs.ErrNotExist) {
+				s.pending(candidate.Path, err.Error())
+			}
+			return
+		}
+	}
 	if mount := s.scanMount(candidate.Path, source); mount == nil || mount.Filesystem == "autofs" {
 		s.pending(candidate.Path, "topologia indisponível ou automontagem")
 		return
@@ -213,10 +244,13 @@ func (s *scanner) scanRoot(candidate RootCandidate, source *LocalSource) {
 			continue
 		}
 		child := path.Join(candidate.Path, entry.Name())
+		if s.options.Folder != "" && child != s.options.Folder {
+			continue
+		}
 		if entry.IsDir() {
 			identity := identifyFolder(candidate.Path, entry.Name(), s.catalog)
 			s.identities[child] = identity
-			if !auxiliary(name) || name == "ports" || identity.family == "support" {
+			if !auxiliary(name) || name == "ports" || identity.family == "support" || s.browsing || (s.options.Measure && s.options.Folder != "") {
 				s.jobs = append(s.jobs, folderJob{system: name, name: child, identity: identity, source: source})
 			}
 		} else if !auxiliary(name) && entry.Type()&fs.ModeSymlink != 0 {
@@ -226,13 +260,18 @@ func (s *scanner) scanRoot(candidate RootCandidate, source *LocalSource) {
 }
 
 func (s *scanner) walk(system, name, previousVolume string, ancestors map[location]bool) (hasGames, complete bool) {
+	if s.cancelled() {
+		return false, false
+	}
 	mount := s.scanMount(name, s.active.source)
 	if mount == nil || mount.Filesystem == "autofs" {
+		s.sizeIncomplete = true
 		s.pending(name, "topologia indisponível ou automontagem")
 		return false, false
 	}
 	loc := s.sourceLocation(mount, name)
 	if ancestors[loc] {
+		s.sizeIncomplete = true
 		s.pending(name, "ciclo de diretórios detectado")
 		return false, false
 	}
@@ -248,12 +287,16 @@ func (s *scanner) walk(system, name, previousVolume string, ancestors map[locati
 	}
 	complete = err == nil
 	if err != nil {
+		s.sizeIncomplete = true
 		s.pending(name, err.Error())
 	} else if len(entries) == 0 && !s.empty[loc] {
 		s.empty[loc] = true
 		item.result.EmptyFolders = append(item.result.EmptyFolders, name)
 	}
 	for _, entry := range entries {
+		if s.cancelled() {
+			return hasGames, false
+		}
 		child := path.Join(name, entry.Name())
 		var childGames, childComplete bool
 		if entry.IsDir() {
@@ -273,8 +316,12 @@ func (s *scanner) walk(system, name, previousVolume string, ancestors map[locati
 
 func (s *scanner) recordFile(system, name, previousVolume string, regular bool) (hasGame, complete bool) {
 	s.noteFile()
+	if s.cancelled() {
+		return false, false
+	}
 	mount := s.scanMount(name, s.active.source)
 	if mount == nil || mount.Filesystem == "autofs" {
+		s.sizeIncomplete = true
 		s.pending(name, "topologia indisponível ou automontagem")
 		return false, false
 	}
@@ -283,9 +330,12 @@ func (s *scanner) recordFile(system, name, previousVolume string, regular bool) 
 	if loc.volume != previousVolume {
 		item.paths[name] = true
 	}
+	measureOnly := s.options.Measure && s.active.auxiliary()
 	if previous, found := s.files[loc]; found {
 		item.result.DuplicateFiles++
-		s.rememberFile(name, mount, loc, previous)
+		if !measureOnly {
+			s.rememberFile(name, mount, loc, previous)
+		}
 		if regular && previous.check != nil {
 			check, applicable, _ := s.inspectROM(name, mount, &previous)
 			if applicable && (check.ExpectedSystem != previous.check.ExpectedSystem || check.Comparison != previous.check.Comparison) {
@@ -300,10 +350,10 @@ func (s *scanner) recordFile(system, name, previousVolume string, regular bool) 
 	category, complete := "unknown", true
 	var inspected *ROMCheck
 	var cached *fileResult
-	if regular {
+	if regular && !measureOnly {
 		cached = s.cachedFile(name, mount, loc)
 	}
-	if regular {
+	if regular && !measureOnly {
 		if cached != nil {
 			category = cached.category
 		} else {
@@ -349,8 +399,13 @@ func (s *scanner) recordFile(system, name, previousVolume string, regular bool) 
 			result.hashVersion, result.hashPlatform = hashVersion, inspected.ExpectedSystem
 		}
 	}
+	if regular {
+		s.measureFile(name, category)
+	}
 	s.files[loc] = result
-	s.rememberFile(name, mount, loc, result)
+	if !measureOnly {
+		s.rememberFile(name, mount, loc, result)
+	}
 	item.result.Files = append(item.result.Files, ClassifiedFile{
 		Path: name, Category: category, Format: strings.TrimPrefix(strings.ToLower(path.Ext(name)), "."),
 		ExpectedSystem: s.expectedROM(name).system, ROMCheck: inspected, Digests: result.digests,

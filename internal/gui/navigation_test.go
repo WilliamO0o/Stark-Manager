@@ -1,0 +1,330 @@
+package gui
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WilliamO0o/Stark-Manager/internal/library"
+)
+
+func TestNavigationRestoresLibraryAndLoadsOnce(t *testing.T) {
+	loads := make(chan struct{}, 2)
+	n := navigation{options: Options{Load: func() LibraryView {
+		loads <- struct{}{}
+		var result library.BrowserInventory
+		for i := range 7 {
+			result.Folders = append(result.Folders, library.BrowserFolder{
+				System: "gba", Origin: "EASYROMS", Path: fmt.Sprintf("/a/system%d", i),
+			})
+		}
+		var games []library.Game
+		for i := range 7 {
+			games = append(games, library.Game{Path: fmt.Sprintf("/a/system6/game%d.gba", i)})
+		}
+		result.Folders[6].Snapshot = &library.Snapshot{Complete: true, Systems: []library.System{{Games: games}}}
+		return LibraryView{Inventory: result}
+	}}}
+	now := time.Unix(100, 0)
+
+	n.handle(right, now)
+	n.handle(confirm, now)
+	if n.selected != 1 || n.browser != nil || n.inLibrary {
+		t.Fatal("unavailable item opened a screen")
+	}
+	n.handle(left, now)
+	n.handle(confirm, now)
+	first := n.browser
+	pollUntil(t, first, func() bool { return !first.state.busy })
+	now = now.Add(slideDuration)
+	for range 6 {
+		n.handle(down, now)
+	}
+	n.handle(confirm, now)
+	for range 6 {
+		n.handle(down, now)
+	}
+	saved := first.state
+	if saved.console != 6 || saved.game != 6 || saved.focus != 1 || saved.rows[saved.console].origin != "EASYROMS" {
+		t.Fatalf("fixture did not select a scrolled system: %+v", saved)
+	}
+
+	if n.handle(back, now) || n.inLibrary || n.selected != 0 {
+		t.Fatal("back should restore the home carousel")
+	}
+	now = now.Add(slideDuration)
+	n.handle(confirm, now)
+	if n.browser != first || !reflect.DeepEqual(n.browser.state, saved) || len(loads) != 1 {
+		t.Fatal("reopening should reuse the browser, selection, and scroll")
+	}
+	// Back at home exits once the return animation is complete.
+	n.handle(back, now.Add(slideDuration))
+	if !n.handle(back, now.Add(2*slideDuration)) {
+		t.Fatal("back at home should exit")
+	}
+}
+
+func TestNavigationSlideReversesWithoutJump(t *testing.T) {
+	n := navigation{options: Options{Demo: true}}
+	now := time.Unix(100, 0)
+	if n.progress(now) != 0 {
+		t.Fatal("should start at home")
+	}
+	n.handle(confirm, now)
+	mid := now.Add(slideDuration / 2)
+	if n.progress(mid) != 0.5 {
+		t.Fatal("should be halfway across")
+	}
+	n.handle(back, mid)
+	if n.progress(mid) != 0.5 || n.progress(mid.Add(slideDuration/2)) != 0 {
+		t.Fatal("the return should start from the current slide position")
+	}
+}
+
+func TestHomeDemoAndDiagnosis(t *testing.T) {
+	n := navigation{options: Options{Diagnose: func(tab int) string { return diagnosticTabs[tab] }}}
+	now := time.Unix(100, 0)
+	n.handle(left, now)
+	n.handle(confirm, now)
+	if n.inLibrary {
+		t.Fatal("comparison opened before implementation")
+	}
+	n.handle(left, now)
+	n.handle(confirm, now)
+	if !n.inLibrary || n.currentBrowser().state.real || n.browser != nil {
+		t.Fatal("demo should open independently of the real library")
+	}
+	now = now.Add(slideDuration)
+	n.handle(back, now)
+	now = now.Add(slideDuration)
+	n.handle(left, now)
+	n.handle(confirm, now)
+	if !n.inLibrary || n.page != 1 || n.diagnosis == nil {
+		t.Fatal("diagnosis did not open")
+	}
+	n.handle(right, now)
+	if n.diagnosis.tab != 1 || n.diagnosis.loading == nil {
+		t.Fatal("storage tab did not request a report")
+	}
+}
+
+func TestGameDetailsKeepsBrowserSelectionAndCancelHint(t *testing.T) {
+	n := navigation{options: Options{Demo: true}}
+	now := time.Unix(100, 0)
+	n.handle(confirm, now)
+	now = now.Add(slideDuration)
+	n.handle(confirm, now)
+	n.handle(down, now)
+	n.handle(confirm, now)
+	d := &n.currentBrowser().state
+	if !d.expanded || d.focus != 1 || d.game != 1 {
+		t.Fatalf("details did not open: %+v", d)
+	}
+	n.handle(back, now)
+	if d.expanded || d.game != 1 || d.focus != 1 || !n.inLibrary {
+		t.Fatalf("back did not restore the list: %+v", d)
+	}
+	if strings.Contains(d.actionHint(), "cancelar") {
+		t.Fatal("idle view advertises cancellation")
+	}
+	d.activePath = "/fixture/gb"
+	if !strings.Contains(d.actionHint(), "C/Start") {
+		t.Fatal("running analysis has no cancellation hint")
+	}
+	d.cancelling = true
+	if strings.Contains(d.actionHint(), "cancelar") {
+		t.Fatal("cancelling view advertises another cancellation")
+	}
+	empty := demo{real: true, rows: []console{{system: "gb", path: "/fixture/gb"}}}
+	empty.move(confirm)
+	if empty.focus != 0 || empty.expanded {
+		t.Fatal("confirm entered an empty list")
+	}
+}
+
+func TestCarouselInterpolatesAndHandlesRepeatedInput(t *testing.T) {
+	var n navigation
+	now := time.Unix(100, 0)
+	n.handle(right, now)
+	mid := now.Add(carouselDuration / 2)
+	if n.carouselPosition(now) != 0 || n.carouselPosition(mid) != 0.5 {
+		t.Fatal("missing intermediate carousel position")
+	}
+	n.handle(right, mid)
+	if n.carouselPosition(mid) != 0.5 || n.carouselPosition(mid.Add(carouselDuration)) != 2 || n.selected != 2 {
+		t.Fatal("repeated input jumped or lost selection")
+	}
+}
+
+func TestOnlyVerticalListsAdvertiseRepeat(t *testing.T) {
+	n := navigation{options: Options{Demo: true}, demoBrowser: openBrowser(Options{Demo: true})}
+	if n.hasVerticalList() {
+		t.Fatal("home carousel is not a vertical list")
+	}
+	n.inLibrary, n.page = true, 2
+	if !n.hasVerticalList() {
+		t.Fatal("demo list cannot repeat")
+	}
+	n.demoBrowser.state.expanded = true
+	if n.hasVerticalList() {
+		t.Fatal("expanded details cannot repeat")
+	}
+}
+
+func TestLibraryPickerStartsWithPlacesAndManagesOnePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	changed := make(chan string, 2)
+	options := Options{
+		Load: func() LibraryView { return LibraryView{Select: true} },
+		ChangeRoot: func(path string) (LibraryView, error) {
+			changed <- path
+			return LibraryView{Root: path, Select: path == ""}, nil
+		},
+	}
+	now := time.Unix(100, 0)
+	n := navigation{options: options}
+	n.handle(confirm, now)
+	pollUntil(t, n.browser, func() bool { return !n.browser.state.busy })
+	n.promptLibraryFolder()
+	if n.picker == nil || n.picker.page != pickerMenu || n.picker.count() != 2 {
+		t.Fatalf("first run should offer the two standard places: %+v", n.picker)
+	}
+	n.handle(back, now)
+	n.handle(back, now.Add(slideDuration))
+	n.handle(confirm, now.Add(2*slideDuration))
+	n.promptLibraryFolder()
+	if n.picker == nil || n.picker.page != pickerMenu {
+		t.Fatal("reentering without a configured folder should reopen the selector")
+	}
+	n.handle(back, now)
+	n.handle(pick, now)
+	if n.picker == nil || n.picker.page != pickerMenu {
+		t.Fatal("user cannot reopen the picker after canceling")
+	}
+	n.handle(confirm, now)
+	if n.picker.page != pickerDirectory || n.picker.path != home {
+		t.Fatal("Pasta pessoal should open the user's home directory")
+	}
+	select {
+	case n.picker.listing = <-n.picker.loading:
+		n.picker.loading = nil
+	case <-time.After(time.Second):
+		t.Fatal("picker listing did not complete")
+	}
+	n.handle(refresh, now)
+	pollUntil(t, n.browser, func() bool { return !n.browser.state.busy })
+	if got := <-changed; got != home || n.browser.state.libraryRoot != home {
+		t.Fatalf("selected %q, state: %+v", got, n.browser.state)
+	}
+	n.handle(pick, now)
+	if n.picker == nil || n.picker.page != pickerPrimarySettings {
+		t.Fatal("P/Y should open management for the configured folder")
+	}
+	n.handle(confirm, now)
+	if n.picker == nil || n.picker.path != home {
+		t.Fatal("changing the folder should open the picker at home")
+	}
+	n.handle(back, now)
+	if n.browser.state.libraryRoot != home {
+		t.Fatal("canceling the picker lost the active folder")
+	}
+	n.handle(pick, now)
+	n.handle(down, now)
+	n.handle(confirm, now)
+	pollUntil(t, n.browser, func() bool { return !n.browser.state.busy })
+	if got := <-changed; got != "" || n.browser.state.libraryRoot != "" {
+		t.Fatalf("remove requested %q, state: %+v", got, n.browser.state)
+	}
+}
+
+func TestLibraryPromptsForOnePreviouslySavedPath(t *testing.T) {
+	previous := []string{"/old/EASYROMS", "/old/EEROMS"}
+	selected := make(chan string, 1)
+	n := navigation{options: Options{
+		Load: func() LibraryView { return LibraryView{Select: true, PreviousRoots: previous} },
+		ChangeRoot: func(path string) (LibraryView, error) {
+			selected <- path
+			return LibraryView{Root: path}, nil
+		},
+	}}
+	now := time.Unix(100, 0)
+	n.handle(confirm, now)
+	pollUntil(t, n.browser, func() bool { return !n.browser.state.busy })
+	n.promptLibraryFolder()
+	if n.picker == nil || n.picker.page != pickerMenu || n.picker.count() != 3 {
+		t.Fatalf("expected Pastas salvas beside the standard places: %+v", n.picker)
+	}
+	for range 2 {
+		n.handle(down, now)
+	}
+	n.handle(confirm, now)
+	if n.picker.page != pickerPreviousRoots || !reflect.DeepEqual(n.picker.previousRoots, previous) {
+		t.Fatal("the saved paths should be listed unchanged")
+	}
+	n.handle(back, now)
+	if n.picker.page != pickerMenu || n.picker.count() != 3 || len(selected) != 0 {
+		t.Fatal("going back should preserve saved paths without choosing one")
+	}
+	for range 2 {
+		n.handle(down, now)
+	}
+	n.handle(confirm, now)
+	n.handle(down, now)
+	n.handle(confirm, now)
+	pollUntil(t, n.browser, func() bool { return !n.browser.state.busy })
+	if got := <-selected; got != previous[1] || n.browser.state.libraryRoot != got {
+		t.Fatalf("migration selected %q, state: %+v", got, n.browser.state)
+	}
+}
+
+func TestLibraryMenuAppliesExistingFiltersAndReturnsFocus(t *testing.T) {
+	now := time.Unix(100, 0)
+	n := navigation{inLibrary: true, browser: &browser{state: demo{real: true, focus: 1, game: 1, rows: []console{
+		{console: true, path: "/roms/snes", games: []game{{title: "One"}, {title: "Two"}}, unknown: []game{{title: "notes.txt"}}},
+		{console: true, path: "/roms/gba", empty: true, withoutGames: true},
+		{auxiliary: true, path: "/roms/tools"},
+	}}}}
+	d := &n.browser.state
+	n.handle(toggleLibraryMenu, now)
+	if n.menu == nil || n.menu.selected != 0 || !n.hasVerticalList() {
+		t.Fatal("the menu should open on the active view")
+	}
+	n.handle(down, now)
+	if d.console != 0 || d.game != 1 || d.focus != 1 || d.filter != 0 {
+		t.Fatal("browsing the menu should not move or filter the library")
+	}
+	n.handle(confirm, now)
+	if n.menu == nil || d.filter != 1 || d.console != 1 {
+		t.Fatal("confirm should apply the empty-folder view and keep the panel open")
+	}
+	n.handle(down, now)
+	n.handle(confirm, now)
+	if d.filter != 2 || d.console != 2 {
+		t.Fatal("the auxiliary view should work from the panel")
+	}
+	n.handle(back, now)
+	if n.menu != nil || !n.inLibrary {
+		t.Fatal("back should close only the panel")
+	}
+	n.handle(filter, now)
+	if d.filter != 0 || d.console != 0 || d.focus != 1 || d.game != 1 {
+		t.Fatal("the direct shortcut should restore the original browsing selection")
+	}
+	n.handle(toggleLibraryMenu, now)
+	for range len(systemViews) {
+		n.handle(down, now)
+	}
+	n.handle(confirm, now)
+	n.handle(toggleLibraryMenu, now)
+	if n.menu != nil || !d.showUnknown || d.focus != 1 || d.game != 0 {
+		t.Fatal("Select should return to the library with unknown files enabled")
+	}
+	n.handle(unknownFiles, now)
+	if d.showUnknown {
+		t.Fatal("the direct unknown-files shortcut should also update the shared state")
+	}
+}

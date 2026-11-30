@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"sort"
@@ -13,8 +14,17 @@ import (
 type UpdateOptions struct {
 	hashROMs bool
 	// Roots replaces automatic discovery when the list is nonempty.
-	Roots    []string
-	Cache    *Cache
+	Roots []string
+	// PrimaryOnly checks only the first readable automatic root.
+	PrimaryOnly   bool
+	automaticRoot string
+	directRoots   bool
+	// Folder limits an update to one exact system directory.
+	Folder string
+	Cache  *Cache
+	// Context and Measure are used by interactive inventory updates.
+	Context  context.Context
+	Measure  bool
 	Force    bool
 	VolumeID func(*diagnostic.Mount) string
 	Progress func(Event)
@@ -35,10 +45,26 @@ type folderJob struct {
 	source       *LocalSource
 }
 
+func (job folderJob) cacheKey(volume string) string {
+	key := job.name + "\x00" + volume
+	if job.source != nil {
+		return job.source.Path + "\x00" + key
+	}
+	return key
+}
+
 func (s *scanner) event(phase string, snapshot *Snapshot) {
 	if s.options.Progress != nil {
 		s.options.Progress(Event{phase, s.active.name, s.examinedFiles, s.done, len(s.jobs), snapshot})
 	}
+}
+
+func (job folderJob) auxiliary() bool {
+	return job.identity.family == "support" || job.identity.kind == "auxiliary" || (auxiliary(job.system) && job.system != "ports")
+}
+
+func (s *scanner) cancelled() bool {
+	return s.options.Context != nil && s.options.Context.Err() != nil
 }
 
 func (s *scanner) updateFolders() {
@@ -54,16 +80,17 @@ func (s *scanner) updateFolders() {
 	})
 	all := s.groups
 	for _, job := range s.jobs {
+		if s.cancelled() {
+			break
+		}
 		s.active, s.examinedFiles, s.folderEmpty = job, 0, false
+		s.sizes, s.sizeIncomplete = Sizes{}, false
 		s.groups = make(map[groupKey]*group)
 		s.previous, s.current = nil, make(map[string]FileRecord)
 		mount := s.scanMount(job.name, job.source)
 		identity := s.volumeID(mount)
-		key := job.name + "\x00" + identity
-		if job.source != nil {
-			key = job.source.Path + "\x00" + key
-		}
-		if s.options.Cache != nil {
+		key := job.cacheKey(identity)
+		if s.options.Cache != nil && (!s.options.Force || s.options.Context == nil) {
 			previous, err := s.options.Cache.load(key)
 			if err != nil {
 				s.report.Limitations = append(s.report.Limitations, "cache: "+err.Error())
@@ -96,6 +123,8 @@ func (s *scanner) updateFolders() {
 		switch {
 		case job.system == "ports":
 			s.scanPorts(job.name, job.identity.entries)
+		case s.options.Measure && job.auxiliary():
+			_, complete = s.walk(job.system, job.name, "", make(map[location]bool))
 		case auxiliary(job.system):
 			if mount != nil && mount.Filesystem != "autofs" {
 				item := s.origin(job.system, fileLocation(mount, job.name).volume, mount)
@@ -124,12 +153,24 @@ func (s *scanner) updateFolders() {
 			result.Systems = append(result.Systems, item.result)
 		}
 		sort.Slice(result.Systems, func(i, j int) bool { return result.Systems[i].Paths[0] < result.Systems[j].Paths[0] })
-		if s.options.Cache != nil && (result.Complete || len(result.Files) != 0) {
+		if s.cancelled() {
+			return
+		}
+		if s.options.Measure && !s.sizeIncomplete {
+			result.Sizes = &Sizes{Total: s.sizes.Total, Games: s.sizes.Games, Saves: s.sizes.Saves}
+		}
+		if s.options.Cache != nil && (result.Complete || (s.options.Context == nil && len(result.Files) != 0)) {
 			snapshot := result
 			if !snapshot.Complete {
 				snapshot.Systems, snapshot.Ports = nil, nil
 			}
-			if err := s.options.Cache.save(key, snapshot); err != nil {
+			if s.options.Context != nil {
+				s.event("saving", nil)
+			}
+			if err := s.options.Cache.saveContext(s.options.Context, key, snapshot); err != nil {
+				if s.options.Context != nil {
+					result.Complete = false
+				}
 				s.report.Limitations = append(s.report.Limitations, "cache: "+err.Error())
 			}
 		}
@@ -179,7 +220,32 @@ func (s *scanner) noteFile() {
 	s.event("file", nil)
 }
 
+func (s *scanner) measureFile(name, category string) {
+	if !s.options.Measure || s.cancelled() {
+		return
+	}
+	if record, ok := s.current[name]; ok {
+		s.sizes.add(category, record.Size)
+		return
+	}
+	info, err := s.lstat(name)
+	if err != nil {
+		s.sizeIncomplete = true
+		s.pending(name, err.Error())
+		return
+	}
+	if !info.Mode().IsRegular() {
+		s.sizeIncomplete = true
+		s.pending(name, "arquivo mudou durante a análise")
+		return
+	}
+	s.sizes.add(category, info.Size())
+}
+
 func (s *scanner) listFolder(name string, loc location) ([]fs.DirEntry, error) {
+	if s.options.Context != nil {
+		s.event("directory", nil)
+	}
 	if entries, ok := s.listings[loc]; ok {
 		// An alias may have inaccessible ancestors even when the first
 		// path to the directory was readable.
