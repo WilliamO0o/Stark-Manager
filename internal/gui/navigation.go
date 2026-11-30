@@ -12,36 +12,99 @@ var systemViews = [...]string{"Sistemas", "Pastas sem jogos", "Outras pastas"}
 type libraryMenu struct {
 	selected int
 	folder   bool
+	stage    int
+	path     string
+}
+
+const (
+	menuOptions = iota
+	menuScope
+	menuConfirm
+)
+
+func checkbox(marked bool, label string) string {
+	if marked {
+		return "[x] " + label
+	}
+	return "[ ] " + label
+}
+
+func (m libraryMenu) entries(d demo) []string {
+	switch m.stage {
+	case menuScope:
+		selected := "Pasta selecionada"
+		if !d.selectedVisible() || d.rows[d.console].offline {
+			selected += " (indisponível)"
+		}
+		return []string{selected, "Biblioteca inteira"}
+	case menuConfirm:
+		return []string{"Iniciar análise", "Cancelar"}
+	}
+	if m.folder {
+		return []string{"Analisar pacotes compactados"}
+	}
+	items := make([]string, 0, 8)
+	for i, label := range systemViews {
+		items = append(items, checkbox(d.categories()&(1<<i) != 0, label))
+	}
+	items = append(items, checkbox(d.showUnknown, "Mostrar arquivos desconhecidos"))
+	if d.showUnknown {
+		items = append(items, "  "+checkbox(!d.mixUnknown, "Somente arquivos desconhecidos"))
+	}
+	return append(items, checkbox(d.gamesWithSaves, "Jogos com saves"), checkbox(d.showSaves, "Saves"), "Analisar pacotes compactados")
 }
 
 func (m *libraryMenu) handle(a action, b *browser) (close bool) {
-	if m.folder {
-		switch a {
-		case confirm:
-			b.refresh()
-			return true
-		case back, toggleFolderMenu:
-			return true
-		}
-		return false
-	}
+	d := &b.state
+	items := m.entries(*d)
 	switch a {
 	case up:
 		m.selected = max(0, m.selected-1)
 	case down:
-		m.selected = min(len(systemViews)+1, m.selected+1)
+		m.selected = min(len(items)-1, m.selected+1)
+	case back, toggleLibraryMenu, toggleFolderMenu:
+		return true
 	case confirm:
-		switch m.selected {
-		case len(systemViews):
-			b.state.toggleUnknownFiles()
-		case len(systemViews) + 1:
-			b.refreshAll()
+		switch m.stage {
+		case menuScope:
+			if m.selected == 0 {
+				if !d.selectedVisible() || d.rows[d.console].offline {
+					return false
+				}
+				m.path = d.rows[d.console].path
+			}
+			m.stage, m.selected = menuConfirm, 1
+		case menuConfirm:
+			if m.selected == 0 {
+				b.inspectPackages(m.path)
+			}
 			return true
 		default:
-			b.state.setFilter(m.selected)
+			if m.selected == len(items)-1 {
+				if b.inspectUnavailable() {
+					return true
+				}
+				if m.folder {
+					m.path = d.rows[d.console].path
+					m.stage, m.selected = menuConfirm, 1
+				} else {
+					m.stage, m.selected = menuScope, 0
+				}
+			} else if m.selected < len(systemViews) {
+				d.toggleCategory(m.selected)
+			} else if m.selected == len(systemViews) {
+				d.toggleUnknownFiles()
+			} else if m.selected == len(items)-2 {
+				d.showSaves = !d.showSaves
+				d.resetFileSelection()
+			} else if m.selected == len(items)-3 {
+				d.gamesWithSaves = !d.gamesWithSaves
+				d.resetFileSelection()
+			} else {
+				d.mixUnknown = !d.mixUnknown
+				d.resetFileSelection()
+			}
 		}
-	case back, toggleLibraryMenu:
-		return true
 	}
 	return false
 }
@@ -63,6 +126,10 @@ type navigation struct {
 }
 
 func (n *navigation) handle(a action, now time.Time) (quit bool) {
+	if a == cancelAnalysis && n.browser != nil && n.browser.state.inspecting {
+		n.browser.cancelRefresh()
+		return false
+	}
 	if n.inLibrary {
 		if n.menu != nil {
 			if n.menu.handle(a, n.browser) {
@@ -110,6 +177,9 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 				n.currentBrowser().state.expanded = false
 				return false
 			}
+			if n.page == 0 && n.browser != nil {
+				n.browser.clearSuccess()
+			}
 			n.slide(false, now)
 		} else if n.page == 1 {
 			n.diagnosis.handle(a, n.options.Diagnose, n.options.Storage, n.options.System)
@@ -126,7 +196,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 			case refresh:
 				b.refresh()
 			case toggleFolderMenu:
-				if b.canRefreshFolder() {
+				if b.state.real && b.state.selectedVisible() && !b.state.rows[b.state.console].offline {
 					n.menu = &libraryMenu{folder: true}
 				}
 			case cancelAnalysis:
@@ -140,7 +210,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 					b.state.toggleUnknownFiles()
 				}
 			case pick:
-				if n.page == 0 && !b.loading && b.state.canChangeRoot {
+				if n.page == 0 && !b.loading && !b.state.inspecting && b.state.canChangeRoot {
 					n.pickLibraryFolder()
 				}
 			default:
@@ -167,8 +237,11 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 		case 0:
 			if n.browser == nil {
 				n.browser = openBrowser(n.options)
-			} else if n.browser.state.canChangeRoot && n.browser.state.libraryRoot == "" {
-				n.browser.prompt = true
+			} else {
+				n.browser.clearSuccess()
+				if n.browser.state.canChangeRoot && n.browser.state.libraryRoot == "" {
+					n.browser.prompt = true
+				}
 			}
 		case 1:
 			if n.options.Diagnose == nil {
@@ -251,7 +324,7 @@ func (n navigation) hasVerticalList() bool {
 		return n.picker.count() > 0
 	}
 	if n.menu != nil {
-		return !n.menu.folder
+		return len(n.menu.entries(n.browser.state)) > 1
 	}
 	if n.page == 1 {
 		_, _, total := n.diagnosis.window()

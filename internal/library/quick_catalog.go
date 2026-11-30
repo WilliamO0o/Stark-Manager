@@ -98,6 +98,7 @@ func BrowseQuickCatalog(root fs.FS, storage diagnostic.StorageReport, lstat func
 				}
 			}
 		}
+		q.attachPackages(job, folder.Snapshot)
 		result.Folders = append(result.Folders, folder)
 	}
 	// A failed root listing cannot confirm removal of any unobserved folder.
@@ -410,6 +411,7 @@ func (q *QuickCatalog) Scan(ctx context.Context, name string, reclassify bool, e
 			// Do not pass the canceled context. This is the final partial checkpoint.
 			cacheErr = errors.Join(cacheErr, q.cache.saveContext(nil, key, snapshot))
 		}
+		q.attachPackages(job, &snapshot)
 		emit(CatalogProgress{Files: checked, Total: total, Snapshot: &snapshot})
 		return snapshot, cacheErr
 	}

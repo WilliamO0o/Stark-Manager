@@ -14,21 +14,7 @@ import (
 
 func pickerVolumes() ([]pickerVolume, error) {
 	report := diagnostic.CollectStorage(os.DirFS("/"), os.Lstat)
-	labels := make(map[string]string)
-	entries, _ := os.ReadDir("/dev/disk/by-label")
-	for _, entry := range entries {
-		path, err := filepath.EvalSymlinks(filepath.Join("/dev/disk/by-label", entry.Name()))
-		if err == nil && labels[path] == "" {
-			labels[path] = entry.Name()
-		}
-	}
-	return linuxPickerVolumes(report, func(source string) string {
-		resolved, err := filepath.EvalSymlinks(source)
-		if err != nil {
-			return ""
-		}
-		return labels[resolved]
-	}, readablePickerDirectory, os.DirFS("/"))
+	return linuxPickerVolumes(report, volumeLabelLookup(), readablePickerDirectory, os.DirFS("/"))
 }
 
 func linuxPickerVolumes(report diagnostic.StorageReport, label func(string) string, readable func(string) bool, root fs.FS) ([]pickerVolume, error) {

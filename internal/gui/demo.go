@@ -4,16 +4,18 @@ package gui
 import "time"
 
 type game struct {
-	title, source, code, path, label string
-	related                          int
+	packagePending, isGame                          bool
+	title, source, code, path, label, size, content string
+	saves                                           int
 }
 type console struct {
 	name                                                      string
-	games, unknown, files                                     []game
+	games, unknown, files, saveFiles                          []game
 	total, gameSize, saveSize                                 string
 	auxiliary, console, empty, offline, pending, unidentified bool
-	withGames, withoutGames                                   bool
-	system, path, origin, state, counts, details, cachedAt    string
+	withGames, withoutGames, hasInventory                     bool
+	saveCount, fileCount, packageCount                        int
+	system, path, origin, state, cachedAt                     string
 }
 
 var consoles = []console{
@@ -42,19 +44,21 @@ const (
 )
 
 type demo struct {
-	libraryRoot                       string
-	canChangeRoot                     bool
-	console, game, focus              int
-	real, busy                        bool
-	rows                              []console
-	status, note                      string
-	activePath                        string
-	started                           time.Time
-	cancelling, showUnknown, expanded bool
-	filter                            int
-	selection                         map[int]librarySelection
-	catalogIndex, catalogTotal        int
-	verified, fileTotal               int
+	libraryRoot, libraryLocation          string
+	canChangeRoot                         bool
+	console, game, focus                  int
+	real, busy, inspecting                bool
+	rows                                  []console
+	status, note                          string
+	activePath                            string
+	started                               time.Time
+	cancelling, showUnknown, expanded     bool
+	filter, categoryMask                  int
+	mixUnknown, showSaves, gamesWithSaves bool
+	selection                             map[int]librarySelection
+	catalogIndex, catalogTotal            int
+	verified, fileTotal                   int
+	nameScroll                            nameScroll
 }
 
 func (d demo) items() []console {
@@ -72,14 +76,13 @@ func (d demo) rowVisible(row console) bool {
 	if !d.real {
 		return true
 	}
-	switch d.filter {
-	case 1:
-		return row.withoutGames
-	case 2:
-		return row.otherFolder()
-	default:
-		return !row.withoutGames && !row.otherFolder()
+	category := 0
+	if row.otherFolder() {
+		category = 2
+	} else if row.withoutGames {
+		category = 1
 	}
+	return d.categories()&(1<<category) != 0
 }
 
 func (d demo) folderCounts() (withGames, withoutGames, other, total int) {
@@ -139,26 +142,73 @@ func (d *demo) ensureVisible() {
 	}
 }
 
+func (d demo) categories() int {
+	if d.categoryMask == 0 {
+		return 1 << d.filter
+	}
+	return d.categoryMask & 7
+}
+
+func (d *demo) toggleCategory(category int) {
+	d.rememberSelection()
+	d.categoryMask = (d.categories() ^ (1 << category)) | 8
+	d.restoreSelection()
+}
+
 func (d demo) fileItems(row console) []game {
-	if d.real && d.showUnknown {
+	if d.real && d.showUnknown && !d.mixUnknown {
 		return row.unknown
 	}
+	files := row.games
 	if row.files != nil {
-		return row.files
+		files = row.files
 	}
-	return row.games
+	if d.real && (d.gamesWithSaves || d.showSaves || d.showUnknown) {
+		var filtered []game
+		switch {
+		case d.gamesWithSaves:
+			for _, game := range row.games {
+				if game.saves > 0 {
+					filtered = append(filtered, game)
+				}
+			}
+		case !d.showSaves:
+			filtered = append(filtered, files...)
+		}
+		if d.showSaves {
+			filtered = append(filtered, row.saveFiles...)
+		}
+		if d.showUnknown {
+			seen := make(map[string]bool, len(filtered))
+			for _, file := range filtered {
+				seen[file.path] = true
+			}
+			for _, file := range row.unknown {
+				if !seen[file.path] {
+					filtered = append(filtered, file)
+					seen[file.path] = true
+				}
+			}
+		}
+		return filtered
+	}
+	return files
 }
 
 func (d *demo) setFilter(view int) {
-	if d.filter != view {
+	if d.filter != view || d.categoryMask != 0 {
 		d.rememberSelection()
-		d.filter = view
+		d.filter, d.categoryMask = view, 0
 		d.restoreSelection()
 	}
 }
 
 func (d *demo) toggleUnknownFiles() {
 	d.showUnknown = !d.showUnknown
+	d.resetFileSelection()
+}
+
+func (d *demo) resetFileSelection() {
 	d.game, d.expanded = 0, false
 	if d.selectedVisible() && len(d.fileItems(d.rows[d.console])) == 0 {
 		d.focus = 0
@@ -239,13 +289,6 @@ type librarySelection struct {
 	game, focus int
 }
 
-func (d demo) libraryLabel() string {
-	if d.libraryRoot == "" {
-		return "Biblioteca"
-	}
-	return "Biblioteca: " + d.libraryRoot
-}
-
 func (d *demo) rememberSelection() {
 	if !d.real || !d.selectedVisible() {
 		return
@@ -253,12 +296,12 @@ func (d *demo) rememberSelection() {
 	if d.selection == nil {
 		d.selection = make(map[int]librarySelection)
 	}
-	d.selection[d.filter] = librarySelection{d.rows[d.console].path, d.game, d.focus}
+	d.selection[d.categories()] = librarySelection{d.rows[d.console].path, d.game, d.focus}
 }
 
 func (d *demo) restoreSelection() {
 	d.console, d.game, d.focus, d.expanded = -1, 0, 0, false
-	saved := d.selection[d.filter]
+	saved := d.selection[d.categories()]
 	for i, row := range d.rows {
 		if row.path == saved.path && d.rowVisible(row) {
 			d.console, d.game, d.focus = i, min(saved.game, max(0, len(d.fileItems(row))-1)), saved.focus

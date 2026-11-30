@@ -302,19 +302,19 @@ func TestLibraryMenuAppliesExistingFiltersAndReturnsFocus(t *testing.T) {
 		t.Fatal("browsing the menu should not move or filter the library")
 	}
 	n.handle(confirm, now)
-	if n.menu == nil || d.filter != 1 || d.console != 1 {
+	if n.menu == nil || d.categories() != 3 || d.console != 0 {
 		t.Fatal("confirm should apply the empty-folder view and keep the panel open")
 	}
 	n.handle(down, now)
 	n.handle(confirm, now)
-	if d.filter != 2 || d.console != 2 {
+	if d.categories() != 7 || d.console != 0 {
 		t.Fatal("the auxiliary view should work from the panel")
 	}
 	n.handle(back, now)
 	if n.menu != nil || !n.inLibrary {
 		t.Fatal("back should close only the panel")
 	}
-	n.handle(filter, now)
+	d.setFilter(0)
 	if d.filter != 0 || d.console != 0 || d.focus != 1 || d.game != 1 {
 		t.Fatal("the direct shortcut should restore the original browsing selection")
 	}

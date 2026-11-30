@@ -39,9 +39,10 @@ func configureGUI(options *gui.Options, root fs.FS, temporaryRoot string, k36 bo
 		if k36 && len(report.Examined) != 0 {
 			folder = report.Examined[0]
 		}
-		view := gui.LibraryView{Inventory: report, Root: folder}
+		view := gui.LibraryView{Inventory: report, Root: folder, Location: gui.LibraryLocation(folder, storage.MountLookup()(folder))}
 		if quick != nil {
 			view.Scan = quick.Scan
+			view.Inspect = quick.InspectPackages
 		}
 		return view
 	}

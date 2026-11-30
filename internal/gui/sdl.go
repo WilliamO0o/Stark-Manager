@@ -104,6 +104,10 @@ func Run(log io.Writer, options Options) (err error) {
 		if n := input.vertical.tick(frame); n != 0 && nav.hasVerticalList() {
 			nav.handle(n, frame)
 		}
+		if nav.browser != nil {
+			nav.browser.state.nameScroll.selectFile(nav.browser.state,
+				nav.inLibrary && nav.page == 0 && nav.picker == nil && nav.menu == nil, frame)
+		}
 		screen.drawNavigation(nav, frame, frame.Sub(start))
 		renderer.Present()
 		rate := 30

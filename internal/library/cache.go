@@ -34,6 +34,7 @@ type FileRecord struct {
 }
 
 type Snapshot struct {
+	PackageChecks  map[string]*ROMCheck  `json:"-"`
 	CatalogRules   string                `json:"catalog_rules,omitempty"`
 	CatalogFolders []string              `json:"catalog_folders,omitempty"`
 	CatalogMount   string                `json:"catalog_mount,omitempty"`

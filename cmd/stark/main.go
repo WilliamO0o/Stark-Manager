@@ -342,6 +342,9 @@ func guiInventoryInputs(root fs.FS, roots []string) (diagnostic.StorageReport, l
 			err = validateCachePath(filepath.Join(cache.Dir, "catalog"), storage, roots...)
 		}
 		if err == nil {
+			err = validateCachePath(filepath.Join(cache.Dir, "catalog", "packages"), storage, roots...)
+		}
+		if err == nil {
 			options.Cache = &cache
 		}
 	}

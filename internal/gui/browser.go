@@ -27,11 +27,11 @@ type scanFolder func(ctx context.Context, folder string, reclassify bool, emit f
 
 // LibraryView contains the single active root or the desktop's initial setup.
 type LibraryView struct {
-	Inventory     library.BrowserInventory
-	Root, Note    string
-	PreviousRoots []string
-	Select        bool
-	Scan          scanFolder
+	Inventory            library.BrowserInventory
+	Root, Location, Note string
+	PreviousRoots        []string
+	Select               bool
+	Scan, Inspect        scanFolder
 }
 
 type browser struct {
@@ -44,7 +44,8 @@ type browser struct {
 	task            *catalogTask
 	stopping        <-chan struct{}
 	queue           []library.BrowserFolder
-	reclassify      bool
+	inspectionIssue bool
+	successUntil    time.Time
 }
 
 type catalogTask struct {
@@ -62,9 +63,10 @@ type catalogResult struct {
 }
 
 type loadResult struct {
-	view LibraryView
-	err  error
-	all  bool
+	view    LibraryView
+	err     error
+	inspect bool
+	folder  string
 }
 
 func openBrowser(options Options) *browser {
@@ -123,14 +125,37 @@ func (b *browser) changeRoot(path string) {
 	})
 }
 
-func (b *browser) refreshAll() {
-	if b.loading || b.options.Reload == nil || b.state.libraryRoot == "" {
+func (b *browser) inspectUnavailable() bool {
+	if b.loading || b.task != nil {
+		b.state.note = "Já existe uma análise em andamento."
+		return true
+	}
+	return b.view.Inspect == nil || b.options.Reload == nil || b.state.libraryRoot == ""
+}
+
+func (b *browser) inspectPackages(folder string) {
+	if b.inspectUnavailable() {
 		return
 	}
 	root := b.state.libraryRoot
-	b.loadAfterQueue("Listando pastas da biblioteca", func() loadResult {
-		return loadResult{view: b.options.Reload(root), all: true}
+	b.loadAfterQueue("Preparando análise de pacotes", func() loadResult {
+		return loadResult{view: b.options.Reload(root), inspect: true, folder: folder}
 	})
+	b.state.inspecting = true
+}
+
+func (b *browser) packageEstimate(path string) (int, bool) {
+	var total int
+	for _, row := range b.state.rows {
+		if path != "" && row.path != path {
+			continue
+		}
+		if row.pending || row.offline || !row.hasInventory {
+			return 0, false
+		}
+		total += row.packageCount
+	}
+	return total, true
 }
 
 func (b *browser) refresh() {
@@ -140,7 +165,7 @@ func (b *browser) refresh() {
 	row := b.state.rows[b.state.console]
 	for _, folder := range b.view.Inventory.Folders {
 		if folder.Path == row.path && !folder.Offline {
-			b.startQueue([]library.BrowserFolder{folder}, false)
+			b.startQueue([]library.BrowserFolder{folder})
 			return
 		}
 	}
@@ -153,11 +178,18 @@ func (b *browser) canRefreshFolder() bool {
 }
 
 func (b *browser) cancelRefresh() {
+	if b.loading && b.state.inspecting {
+		b.state.cancelling = true
+		b.state.status = "Cancelando análise de pacotes"
+	}
 	if b.task != nil {
 		b.task.cancel()
 		b.queue = nil
 		b.state.cancelling = true
 		b.state.status = "Salvando catálogo parcial"
+		if b.state.inspecting {
+			b.state.status = "Salvando análise parcial de pacotes"
+		}
 	}
 }
 
@@ -169,12 +201,12 @@ func offerLatest[T any](out chan T, value T) {
 	out <- value
 }
 
-func (b *browser) startQueue(folders []library.BrowserFolder, reclassify bool) {
-	if b.view.Scan == nil || len(folders) == 0 {
+func (b *browser) startQueue(folders []library.BrowserFolder) {
+	if (b.view.Scan == nil && !b.state.inspecting) || len(folders) == 0 {
 		return
 	}
 	b.queue = folders
-	b.reclassify = reclassify
+	b.inspectionIssue = false
 	b.state.started, b.state.catalogIndex, b.state.catalogTotal = time.Now(), 0, len(folders)
 	b.nextFolder()
 }
@@ -194,10 +226,14 @@ func (b *browser) nextFolder() {
 		name = strings.ToUpper(name)
 	}
 	d.status = fmt.Sprintf("Analisando %d de %d · %s", d.catalogIndex, d.catalogTotal, name)
-	scan, reclassify := b.view.Scan, b.reclassify
+	scan := b.view.Scan
+	if d.inspecting {
+		scan = b.view.Inspect
+		d.status = fmt.Sprintf("Analisando pacotes %d de %d · %s", d.catalogIndex, d.catalogTotal, name)
+	}
 	go func() {
 		defer close(task.finished)
-		snapshot, err := scan(ctx, folder.Path, reclassify, func(event library.CatalogProgress) {
+		snapshot, err := scan(ctx, folder.Path, false, func(event library.CatalogProgress) {
 			offerLatest(task.ticks, event)
 			if event.Snapshot != nil {
 				offerLatest(task.checkpoints, event.Snapshot)
@@ -209,7 +245,12 @@ func (b *browser) nextFolder() {
 
 func (b *browser) applyView(result loadResult) {
 	d := &b.state
-	b.loading, d.busy, d.cancelling = false, false, false
+	cancelledBeforeStart := result.inspect && d.cancelling
+	b.loading, d.busy, d.cancelling, d.inspecting = false, false, false, false
+	if cancelledBeforeStart {
+		d.status = "Análise de pacotes cancelada"
+		return
+	}
 	if result.err != nil {
 		d.status, d.note = result.err.Error(), ""
 		if d.libraryRoot != "" {
@@ -230,7 +271,7 @@ func (b *browser) applyView(result loadResult) {
 	if view.Note != "" {
 		d.note = view.Note
 	}
-	if result.all && len(inventory.Examined) == 0 {
+	if result.inspect && len(inventory.Examined) == 0 {
 		d.status = "Biblioteca indisponível · catálogo preservado"
 		for i := range d.rows {
 			d.rows[i].pending = true
@@ -240,17 +281,17 @@ func (b *browser) applyView(result loadResult) {
 		d.ensureVisible()
 		return
 	}
-	b.view, d.libraryRoot = view, view.Root
+	b.view, d.libraryRoot, d.libraryLocation = view, view.Root, view.Location
 	b.view.Inventory.Folders = slices.Clone(inventory.Folders)
 	d.rememberSelection()
 	d.rows = nil
-	d.status = "Catálogo disponível"
+	d.status = "Biblioteca pronta"
 	var recognized, auxiliary, unidentified []library.BrowserFolder
 	for i, folder := range inventory.Folders {
 		d.rows = append(d.rows, inventoryRow(folder))
 		folder.Snapshot = nil
 		b.view.Inventory.Folders[i].Snapshot = nil
-		if !folder.Offline && (result.all || folder.NeedsCatalog) {
+		if !folder.Offline && result.inspect && (result.folder == "" || result.folder == folder.Path) {
 			switch {
 			case folder.Auxiliary:
 				auxiliary = append(auxiliary, folder)
@@ -272,7 +313,9 @@ func (b *browser) applyView(result loadResult) {
 	case len(d.rows) == 0:
 		d.status = "Biblioteca nao encontrada"
 	}
-	b.startQueue(append(append(recognized, auxiliary...), unidentified...), result.all)
+	queue := append(append(recognized, auxiliary...), unidentified...)
+	d.inspecting = result.inspect && len(queue) > 0 && view.Inspect != nil
+	b.startQueue(queue)
 }
 
 func (b *browser) applySnapshot(folder library.BrowserFolder, snapshot *library.Snapshot, err error) {
@@ -301,7 +344,21 @@ func (b *browser) applySnapshot(folder library.BrowserFolder, snapshot *library.
 	}
 }
 
+func (b *browser) clearSuccess() {
+	if !b.successUntil.IsZero() && strings.HasPrefix(b.state.status, "Catalogação concluída · ") {
+		b.state.status = "Biblioteca pronta"
+	}
+	b.successUntil = time.Time{}
+}
+
+func (b *browser) expireSuccess(now time.Time) {
+	if !b.successUntil.IsZero() && !now.Before(b.successUntil) {
+		b.clearSuccess()
+	}
+}
+
 func (b *browser) poll() {
+	b.expireSuccess(time.Now())
 	select {
 	case load := <-b.loaded:
 		b.applyView(load)
@@ -326,6 +383,9 @@ func (b *browser) poll() {
 	case result := <-task.done:
 		task.cancel()
 		b.applySnapshot(task.folder, &result.snapshot, result.err)
+		if d.inspecting && (result.err != nil || !result.snapshot.Complete) {
+			b.inspectionIssue = true
+		}
 		b.task = nil
 		if len(b.queue) > 0 {
 			b.nextFolder()
@@ -334,12 +394,19 @@ func (b *browser) poll() {
 		status := "Catalogação concluída"
 		if d.cancelling {
 			status = "Catalogação cancelada"
-		} else if result.err != nil || !result.snapshot.Complete ||
-			slices.ContainsFunc(d.rows, func(row console) bool { return row.pending }) {
+		} else if result.err != nil || !result.snapshot.Complete || b.inspectionIssue ||
+			(!d.inspecting && slices.ContainsFunc(d.rows, func(row console) bool { return row.pending })) {
 			status = "Catalogação com pendências"
 		}
-		d.busy, d.cancelling, d.activePath = false, false, ""
-		d.status = fmt.Sprintf("%s · %s", status, durationText(time.Since(d.started)))
+		if d.inspecting && status != "Catalogação concluída" {
+			status = strings.Replace(status, "Catalogação", "Análise de pacotes", 1)
+		}
+		d.busy, d.cancelling, d.activePath, d.inspecting = false, false, "", false
+		now := time.Now()
+		d.status = fmt.Sprintf("%s · %s", status, durationText(now.Sub(d.started)))
+		if status == "Catalogação concluída" {
+			b.successUntil = now.Add(3 * time.Second)
+		}
 	default:
 	}
 }
@@ -383,72 +450,95 @@ func inventoryRow(folder library.BrowserFolder) console {
 			row.gameSize, row.saveSize = displaySize(sizes.Games), displaySize(sizes.Saves)
 		}
 	}
-	var saves, states, media, other, launchers, packages int
+	row.hasInventory = true
+	for path := range snapshot.Files {
+		if library.IsCatalogPackage(path) {
+			row.packageCount++
+		}
+	}
+	paths := make(map[string]struct{})
+	fileSize := func(path string) string {
+		if record, ok := snapshot.Files[path]; ok && record.Size >= 0 {
+			return displaySize(uint64(record.Size))
+		}
+		return "indisponível"
+	}
+	packageInfo := func(item game) game {
+		if check := snapshot.PackageChecks[item.path]; check != nil {
+			item.content = strings.Join(check.ROMExtensions, " ")
+			item.label = "Conteúdo verificado"
+			if check.Issue != "" {
+				item.label = "Inspeção incompleta"
+			}
+			if check.Issue == "unsupported_package" && check.Format == "rar" {
+				item.label = "RAR sem inspeção interna"
+			}
+			if item.content == "" && check.Issue == "" {
+				item.content = "sem formato reconhecido"
+			}
+		} else if library.IsCatalogPackage(item.path) {
+			item.packagePending = true
+		}
+		return item
+	}
+	var saves, packages int
 	for _, system := range snapshot.Systems {
 		if system.DisplayName != "" {
 			row.name = system.DisplayName
 		}
 		for _, path := range system.UnknownFiles {
-			row.unknown = append(row.unknown, game{title: filepath.Base(path), source: folder.Origin, path: path})
+			row.unknown = append(row.unknown, game{title: filepath.Base(path), source: folder.Origin, path: path, size: fileSize(path)})
 		}
 		for _, item := range system.Games {
 			origin := folder.Origin
 			if system.Partition != nil {
 				origin += " / " + *system.Partition
 			}
-			game := game{title: filepath.Base(item.Path), source: origin, path: item.Path, related: len(item.Related)}
+			game := game{title: filepath.Base(item.Path), source: origin, path: item.Path, isGame: true, size: fileSize(item.Path)}
 			if snapshot.Files[item.Path].Category == library.PresumedGame {
 				game.label = "Conteúdo não verificado"
 			}
-			row.games = append(row.games, game)
+			for _, related := range item.Related {
+				if related.Category == "saves" {
+					game.saves++
+				}
+			}
+			row.games = append(row.games, packageInfo(game))
 		}
 		for _, path := range system.UninspectedPackages {
 			packages++
-			item := game{title: filepath.Base(path), source: folder.Origin, path: path, label: "Pacote não verificado"}
-			row.files = append(row.files, item)
+			item := game{title: filepath.Base(path), source: folder.Origin, path: path, label: "Pacote não verificado", size: fileSize(path)}
+			row.files = append(row.files, packageInfo(item))
 		}
-		if row.otherFolder() {
-			for _, item := range system.Files {
+		for _, item := range system.Files {
+			paths[item.Path] = struct{}{}
+			if item.Category == "saves" {
+				row.saveFiles = append(row.saveFiles, game{title: filepath.Base(item.Path), source: folder.Origin, path: item.Path, size: fileSize(item.Path)})
+			}
+			if row.otherFolder() {
 				if item.Category == library.UnverifiedPackage {
 					continue
 				}
-				row.files = append(row.files, game{title: filepath.Base(item.Path), source: folder.Origin, path: item.Path})
+				row.files = append(row.files, packageInfo(game{title: filepath.Base(item.Path), source: folder.Origin, path: item.Path, size: fileSize(item.Path)}))
 			}
 		}
-		for category, count := range system.Counts {
-			switch category {
-			case "games", library.PresumedGame, library.UnverifiedPackage:
-			case "launcher":
-				launchers += count
-			case "saves":
-				saves += count
-			case "states":
-				states += count
-			case "images", "videos":
-				media += count
-			default:
-				other += count
-			}
-		}
+		saves += system.Counts["saves"]
 	}
 	if !row.otherFolder() && len(row.files) > 0 {
 		row.files = append(append([]game(nil), row.games...), row.files...)
 	}
 	for _, ports := range snapshot.Ports {
-		launchers += ports.LauncherCount
 		for _, file := range ports.Files {
-			row.files = append(row.files, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path})
+			paths[file.Path] = struct{}{}
+			row.files = append(row.files, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path, size: fileSize(file.Path)})
 			if file.Category == "unknown" {
-				row.unknown = append(row.unknown, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path})
+				row.unknown = append(row.unknown, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path, size: fileSize(file.Path)})
 			}
 		}
 	}
-	row.counts = fmt.Sprintf("%d jogos | %d saves", len(row.games), saves)
-	row.details = fmt.Sprintf("%d est. | %d mid. | %d outros", states, media, other)
+	row.saveCount, row.fileCount = saves, len(paths)
 	if row.system == "ports" {
 		row.state = "Ports analisados"
-		row.counts = fmt.Sprintf("%d lancadores", launchers)
-		row.details = ""
 	}
 	if snapshot.Empty {
 		row.empty, row.total = true, "0 B"

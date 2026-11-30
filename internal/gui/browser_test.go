@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -45,6 +44,11 @@ func TestClosingBrowserSavesCheckpointForNextOpening(t *testing.T) {
 		return view
 	}})
 	defer b.close()
+	pollUntil(t, b, func() bool { return !b.loading })
+	if b.task != nil {
+		t.Fatal("opening the library should not start quick analysis")
+	}
+	b.refresh()
 	pollUntil(t, b, func() bool { return b.state.verified == 1 })
 	b.close()
 	checkpoint := browse().Inventory.Folders[0]
@@ -53,6 +57,8 @@ func TestClosingBrowserSavesCheckpointForNextOpening(t *testing.T) {
 	}
 	reopened := openBrowser(Options{Load: browse})
 	defer reopened.close()
+	pollUntil(t, reopened, func() bool { return !reopened.loading })
+	reopened.refresh()
 	pollUntil(t, reopened, func() bool { return !reopened.state.busy })
 	if len(reopened.state.rows[0].games) != 2 || reopened.state.rows[0].pending {
 		t.Fatalf("reopening did not finish the catalog: %+v", reopened.state.rows)
@@ -73,6 +79,7 @@ func pollUntil(t *testing.T, b *browser, ready func() bool) {
 
 func TestBrowserCatalogPrioritizesSystemsAndDisplaysCachedResults(t *testing.T) {
 	started, resume := make(chan string, 3), make(chan struct{})
+	resumeTools := make(chan struct{})
 	b := openBrowser(Options{Load: func() LibraryView {
 		return LibraryView{Root: "/a", Inventory: library.BrowserInventory{Folders: []library.BrowserFolder{
 			{System: "custom port", Path: "/a/custom port", NeedsCatalog: true},
@@ -88,10 +95,19 @@ func TestBrowserCatalogPrioritizesSystemsAndDisplaysCachedResults(t *testing.T) 
 				case <-ctx.Done():
 				}
 			}
+			if folder == "/a/tools" {
+				select {
+				case <-resumeTools:
+				case <-ctx.Done():
+				}
+			}
 			return library.Snapshot{Complete: true, Path: folder}, nil
 		}}
 	}})
 	defer b.close()
+	pollUntil(t, b, func() bool { return !b.loading })
+	folders := b.view.Inventory.Folders
+	b.startQueue([]library.BrowserFolder{folders[1], folders[3], folders[0]})
 	pollUntil(t, b, func() bool { return b.state.verified == 3 })
 	d := &b.state
 	if d.status != "Analisando 1 de 3 · GB" || d.fileTotal != 8 || !d.rows[2].empty {
@@ -102,6 +118,11 @@ func TestBrowserCatalogPrioritizesSystemsAndDisplaysCachedResults(t *testing.T) 
 		t.Fatal("library navigation blocked by the queue")
 	}
 	close(resume)
+	pollUntil(t, b, func() bool { return d.catalogIndex == 2 })
+	if d.status != "Analisando 2 de 3 · tools" || d.fileTotal != -1 || d.verified != 0 || d.catalogTotal != 3 {
+		t.Fatalf("second folder should be listing with one of three folders done: %+v", d)
+	}
+	close(resumeTools)
 	pollUntil(t, b, func() bool { return !d.busy })
 	for _, want := range []string{"/a/gb", "/a/tools", "/a/custom port"} {
 		select {
@@ -156,7 +177,8 @@ func TestBrowserCancelsPreviousRootAndIgnoresItsResult(t *testing.T) {
 		},
 	})
 	defer b.close()
-	pollUntil(t, b, func() bool { return b.task != nil })
+	pollUntil(t, b, func() bool { return !b.loading })
+	b.startQueue(b.view.Inventory.Folders)
 	<-started
 	b.changeRoot("/b")
 	pollUntil(t, b, func() bool { return !b.loading })
@@ -165,51 +187,52 @@ func TestBrowserCancelsPreviousRootAndIgnoresItsResult(t *testing.T) {
 	}
 }
 
-func TestLibraryMenuRefreshesAllAndContextRefreshesSelected(t *testing.T) {
-	folders := []library.BrowserFolder{
-		{System: "gb", Path: "/roms/gb", Identified: true},
-		{System: "snes", Path: "/roms/snes", Identified: true},
-	}
-	type scanRequest struct {
-		path       string
-		reclassify bool
-	}
-	updated := make(chan scanRequest, 4)
+func TestLibraryInspectionRequiresConfirmationAndPreventsDuplicates(t *testing.T) {
+	folders := []library.BrowserFolder{{System: "gb", Path: "/roms/gb", Identified: true}}
+	started := make(chan string, 2)
 	browse := func() LibraryView {
 		return LibraryView{Root: "/roms", Inventory: library.BrowserInventory{Examined: []string{"/roms"}, Folders: folders},
-			Scan: func(_ context.Context, path string, reclassify bool, _ func(library.CatalogProgress)) (library.Snapshot, error) {
-				updated <- scanRequest{path, reclassify}
+			Inspect: func(ctx context.Context, path string, _ bool, _ func(library.CatalogProgress)) (library.Snapshot, error) {
+				started <- path
+				<-ctx.Done()
 				return library.Snapshot{Complete: true, Path: path}, nil
 			}}
 	}
 	n := navigation{inLibrary: true, browser: openBrowser(Options{Load: browse, Reload: func(string) LibraryView { return browse() }})}
 	b, now := n.browser, time.Unix(100, 0)
 	defer b.close()
-	pollUntil(t, b, func() bool { return !b.state.busy })
+	pollUntil(t, b, func() bool { return !b.loading })
+	n.handle(toggleFolderMenu, now)
+	n.handle(confirm, now)
+	if n.menu == nil || n.menu.stage != menuConfirm || n.menu.selected != 1 {
+		t.Fatal("confirmation should select Cancelar")
+	}
+	n.handle(confirm, now)
+	if b.task != nil || b.loading {
+		t.Fatal("default confirmation should not start an analysis")
+	}
 	n.handle(toggleLibraryMenu, now)
-	for range len(systemViews) + 1 {
+	for range len(n.menu.entries(b.state)) - 1 {
 		n.handle(down, now)
 	}
 	n.handle(confirm, now)
-	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 2 || <-updated != (scanRequest{folders[0].Path, true}) ||
-		<-updated != (scanRequest{folders[1].Path, true}) || b.state.catalogTotal != 2 {
-		t.Fatal("refresh-all should scan all known folders, including those already cached")
-	}
 	n.handle(down, now)
-	n.handle(toggleFolderMenu, now)
-	if n.menu == nil || !n.menu.folder {
-		t.Fatal("folder context menu did not open")
-	}
 	n.handle(confirm, now)
-	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 1 || <-updated != (scanRequest{folders[1].Path, false}) || b.state.catalogTotal != 1 {
-		t.Fatal("folder menu should only refresh the selected folder")
+	n.handle(up, now)
+	n.handle(confirm, now)
+	pollUntil(t, b, func() bool { return b.task != nil })
+	if got := <-started; got != folders[0].Path {
+		t.Fatalf("wrong inspection: %s", got)
 	}
-	n.handle(refresh, now)
+	b.inspectPackages("")
+	if b.state.note != "Já existe uma análise em andamento." {
+		t.Fatal("missing duplicate inspection message")
+	}
+	n.handle(back, now)
+	n.handle(cancelAnalysis, now)
 	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 1 || <-updated != (scanRequest{folders[1].Path, false}) {
-		t.Fatal("R/X should apply the same scoped update")
+	if len(started) != 0 {
+		t.Fatal("inspection was started twice")
 	}
 }
 
@@ -345,15 +368,14 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			b.refreshAll()
+			b.refresh()
 			pollUntil(t, b, func() bool { return !b.state.busy })
 			system := slices.IndexFunc(b.state.rows, func(row console) bool { return row.system == tc.system })
 			if system < 0 || !b.state.selectedVisible() || b.state.console != system {
 				t.Fatalf("system should be visible in Sistemas: %+v", b.state.rows)
 			}
 			row := b.state.rows[system]
-			summary := []string{"0 jogos", "1 jogos"}[tc.games]
-			if len(row.games) != tc.games || !strings.HasPrefix(row.counts, summary) || !b.state.rowVisible(row) {
+			if len(row.games) != tc.games || !b.state.rowVisible(row) {
 				t.Fatalf("system summary and visibility after refresh: %+v", row)
 			}
 			if files := b.state.fileItems(row); len(files) != 1 || files[0].label != tc.label {
@@ -363,6 +385,8 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 				t.Fatalf("footer count = %d/%d/%d/%d", with, without, other, total)
 			}
 			b.state.setFilter(2)
+			b.refresh()
+			pollUntil(t, b, func() bool { return !b.state.busy })
 			if !b.state.selectedVisible() || b.state.rows[b.state.console].name != "BGM" {
 				t.Fatalf("BGM should be visible in Outras pastas: %+v", b.state)
 			}
@@ -370,5 +394,36 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 				t.Fatalf("BGM files should remain available: %+v", files)
 			}
 		})
+	}
+}
+
+func TestPackagePresentationAndSaveFilters(t *testing.T) {
+	snapshot := &library.Snapshot{Complete: true,
+		PackageChecks: map[string]*library.ROMCheck{"one.zip": {ROMExtensions: []string{".sfc"}}},
+		Systems: []library.System{{
+			Games:        []library.Game{{Path: "one.zip", Related: []library.Related{{Path: "one.srm", Category: "saves"}, {Path: "cover.png", Category: "images"}}}, {Path: "two.zip"}},
+			UnknownFiles: []string{"notes.txt"},
+			Files:        []library.ClassifiedFile{{Path: "one.srm", Category: "saves"}},
+		}},
+	}
+	row := inventoryRow(library.BrowserFolder{System: "snes", Identified: true, Snapshot: snapshot})
+	if row.games[0].saves != 1 || row.games[0].content != ".sfc" || row.games[0].packagePending || !row.games[1].packagePending {
+		t.Fatalf("file presentation: %+v", row.games)
+	}
+	d := demo{real: true, gamesWithSaves: true}
+	if got := d.fileItems(row); len(got) != 1 || got[0].path != "one.zip" {
+		t.Fatalf("games with saves: %+v", got)
+	}
+	d.gamesWithSaves, d.showSaves = false, true
+	if got := d.fileItems(row); len(got) != 1 || got[0].path != "one.srm" {
+		t.Fatalf("save files: %+v", got)
+	}
+	d.showUnknown = true
+	if got := d.fileItems(row); len(got) != 1 || got[0].path != "notes.txt" {
+		t.Fatalf("unknown only: %+v", got)
+	}
+	d.mixUnknown = true
+	if got := d.fileItems(row); len(got) != 2 || got[0].path != "one.srm" || got[1].path != "notes.txt" {
+		t.Fatalf("mixed files: %+v", got)
 	}
 }

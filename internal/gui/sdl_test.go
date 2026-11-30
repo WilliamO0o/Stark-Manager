@@ -61,6 +61,31 @@ func TestSDLFrameAndKeyboard(t *testing.T) {
 	r.Present()
 	view.draw(demo{real: true, status: "Biblioteca nao encontrada"}, 0)
 	view.draw(demo{real: true, rows: []console{{name: "GB", state: "Pasta vazia"}}}, 0)
+	for _, sample := range []struct {
+		name                                string
+		index, folders, verified, fileTotal int
+		x                                   int32
+		color                               ink
+	}{
+		{"queue starts with an empty track while listing", 1, 61, 0, -1, 28, rule},
+		{"queue first completed folder fills the track", 2, 61, 0, -1, 30, accent},
+		{"28 completed folders stay filled while folder 29 lists", 29, 61, 0, -1, 294, accent},
+		{"file progress does not fill the remainder of a queue", 29, 61, 8, 8, 295, rule},
+		{"single folder listing has no determinate bar", 1, 1, 0, -1, 350, panel},
+		{"single folder uses verified files for the bar", 1, 1, 3, 8, 442, accent},
+		{"single folder track ends its fill after three of eight", 1, 1, 3, 8, 443, rule},
+	} {
+		view.draw(demo{real: true, busy: true, activePath: "/roms/neogeo", catalogIndex: sample.index,
+			catalogTotal: sample.folders, verified: sample.verified, fileTotal: sample.fileTotal}, 0)
+		area.X, area.Y = sample.x, 434
+		if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
+			t.Fatal(err)
+		}
+		if want := [4]byte{sample.color[0], sample.color[1], sample.color[2], 255}; pixel != want {
+			t.Errorf("%s: progress bar pixel = %v, want %v", sample.name, pixel, want)
+		}
+	}
+	area.Y = 450
 	if got := in.action(&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Sym: sdl.K_r}}); got != refresh {
 		t.Fatalf("R action = %v", got)
 	}
