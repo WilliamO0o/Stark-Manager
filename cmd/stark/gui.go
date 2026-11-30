@@ -21,18 +21,18 @@ import (
 // The browser serializes inventory, refresh and configuration changes.
 func configureGUI(options *gui.Options, root fs.FS, temporaryRoot string, k36 bool) {
 	var active string
-	inputs := func(folder string) (diagnostic.StorageReport, library.UpdateOptions, []library.CatalogEntry, error) {
+	inputs := func(folder string) (diagnostic.StorageReport, library.UpdateOptions, error) {
 		var roots []string
 		if !k36 && folder != "" {
 			roots = []string{folder}
 		}
-		storage, scanOptions, catalog, err := guiInventoryInputs(root, roots)
+		storage, scanOptions, err := guiInventoryInputs(root, roots)
 		scanOptions.PrimaryOnly = k36
-		return storage, scanOptions, catalog, err
+		return storage, scanOptions, err
 	}
 	browse := func(folder string) gui.LibraryView {
-		storage, scanOptions, catalog, err := inputs(folder)
-		quick, report := library.BrowseQuickCatalog(root, storage, os.Lstat, scanOptions, folder, catalog...)
+		storage, scanOptions, err := inputs(folder)
+		quick, report := library.BrowseQuickCatalog(root, storage, os.Lstat, scanOptions, folder)
 		if err != nil {
 			report.Limitations = append(report.Limitations, "cache: "+err.Error())
 		}

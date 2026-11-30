@@ -23,7 +23,7 @@ type Options struct {
 	System      func() []StorageCard
 }
 
-type scanFolder func(context.Context, string, func(library.CatalogProgress)) (library.Snapshot, error)
+type scanFolder func(ctx context.Context, folder string, reclassify bool, emit func(library.CatalogProgress)) (library.Snapshot, error)
 
 // LibraryView contains the single active root or the desktop's initial setup.
 type LibraryView struct {
@@ -44,6 +44,7 @@ type browser struct {
 	task            *catalogTask
 	stopping        <-chan struct{}
 	queue           []library.BrowserFolder
+	reclassify      bool
 }
 
 type catalogTask struct {
@@ -139,7 +140,7 @@ func (b *browser) refresh() {
 	row := b.state.rows[b.state.console]
 	for _, folder := range b.view.Inventory.Folders {
 		if folder.Path == row.path && !folder.Offline {
-			b.startQueue([]library.BrowserFolder{folder})
+			b.startQueue([]library.BrowserFolder{folder}, false)
 			return
 		}
 	}
@@ -168,11 +169,12 @@ func offerLatest[T any](out chan T, value T) {
 	out <- value
 }
 
-func (b *browser) startQueue(folders []library.BrowserFolder) {
+func (b *browser) startQueue(folders []library.BrowserFolder, reclassify bool) {
 	if b.view.Scan == nil || len(folders) == 0 {
 		return
 	}
 	b.queue = folders
+	b.reclassify = reclassify
 	b.state.started, b.state.catalogIndex, b.state.catalogTotal = time.Now(), 0, len(folders)
 	b.nextFolder()
 }
@@ -192,10 +194,10 @@ func (b *browser) nextFolder() {
 		name = strings.ToUpper(name)
 	}
 	d.status = fmt.Sprintf("Analisando %d de %d · %s", d.catalogIndex, d.catalogTotal, name)
-	scan := b.view.Scan
+	scan, reclassify := b.view.Scan, b.reclassify
 	go func() {
 		defer close(task.finished)
-		snapshot, err := scan(ctx, folder.Path, func(event library.CatalogProgress) {
+		snapshot, err := scan(ctx, folder.Path, reclassify, func(event library.CatalogProgress) {
 			offerLatest(task.ticks, event)
 			if event.Snapshot != nil {
 				offerLatest(task.checkpoints, event.Snapshot)
@@ -270,7 +272,7 @@ func (b *browser) applyView(result loadResult) {
 	case len(d.rows) == 0:
 		d.status = "Biblioteca nao encontrada"
 	}
-	b.startQueue(append(append(recognized, auxiliary...), unidentified...))
+	b.startQueue(append(append(recognized, auxiliary...), unidentified...), result.all)
 }
 
 func (b *browser) applySnapshot(folder library.BrowserFolder, snapshot *library.Snapshot, err error) {
@@ -349,7 +351,7 @@ func durationText(duration time.Duration) string {
 func inventoryRow(folder library.BrowserFolder) console {
 	row := console{name: folder.System, system: folder.System, path: folder.Path, origin: folder.Origin, state: folder.State, auxiliary: folder.Auxiliary, console: folder.Console}
 	row.pending = folder.NeedsCatalog
-	row.unidentified = folder.System != "" && !folder.Identified && !folder.Auxiliary
+	row.unidentified = folder.System != "" && !folder.Identified
 	if row.state == "" {
 		row.state = "Sem cache valido"
 	}

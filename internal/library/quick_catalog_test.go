@@ -2,6 +2,7 @@ package library_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -18,10 +19,12 @@ import (
 type metadataOnlyFS struct {
 	fs.FS
 	listed map[string]int
+	opened []string
 	fail   string
 }
 
 func (f *metadataOnlyFS) Open(name string) (fs.File, error) {
+	f.opened = append(f.opened, name)
 	return nil, errors.New("catalog must not open files: " + name)
 }
 
@@ -48,10 +51,9 @@ func catalogFixture(t *testing.T) (string, *metadataOnlyFS, func() (*library.Qui
 		"proc/self/mountinfo": {Data: []byte("1 1 8:1 / / rw - ext4 /dev/sda1 rw\n")},
 		"etc/fstab":           {},
 	}, nil)
-	cfg := library.CatalogEntry{Name: "gba", FullName: "Game Boy Advance", ResolvedPath: filepath.Join(root, "gba"), Extension: ".gba .ziP"}
 	options := library.UpdateOptions{Cache: &cache, Roots: []string{root}}
 	return root, fsys, func() (*library.QuickCatalog, library.BrowserInventory) {
-		return library.BrowseQuickCatalog(fsys, storage, os.Lstat, options, root, cfg)
+		return library.BrowseQuickCatalog(fsys, storage, os.Lstat, options, root)
 	}
 }
 
@@ -66,18 +68,79 @@ func writeCatalogFixture(t *testing.T, root, name string) string {
 
 func scanCatalog(t *testing.T, q *library.QuickCatalog, ctx context.Context, folder string, emit func(library.CatalogProgress)) library.Snapshot {
 	t.Helper()
-	snapshot, err := q.Scan(ctx, folder, emit)
+	snapshot, err := q.Scan(ctx, folder, false, emit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return snapshot
 }
 
+func TestQuickCatalogForcedRefreshReappliesRulesToCachedCPS3(t *testing.T) {
+	root, probe, browse := catalogFixture(t)
+	folder := filepath.Join(root, "CpS3")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	archive := writeCatalogFixture(t, folder, "jojoba.ZIP")
+	q, _ := browse()
+	snapshot := scanCatalog(t, q, context.Background(), folder, nil)
+	if !snapshot.Complete || snapshot.Files[archive].Category != library.PresumedGame {
+		t.Fatalf("embedded catalog should classify CPS3 ZIP from metadata only: %+v", snapshot)
+	}
+
+	cache := filepath.Join(filepath.Dir(root), "cache", "catalog")
+	snapshots, issues := (library.Cache{Dir: cache}).Snapshots("cps3")
+	if len(issues) != 0 || len(snapshots) != 1 {
+		t.Fatalf("CPS3 cache: %v (%v)", snapshots, issues)
+	}
+	entries, err := os.ReadDir(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := filepath.Join(cache, entry.Name())
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cached library.Snapshot
+		if err := json.Unmarshal(data, &cached); err != nil {
+			t.Fatal(err)
+		}
+		if cached.Path != folder {
+			continue
+		}
+		record := cached.Files[archive]
+		record.Category = library.UnverifiedPackage
+		cached.Files[archive] = record
+		data, err = json.Marshal(cached)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q, _ = browse()
+	cached := scanCatalog(t, q, context.Background(), folder, nil)
+	if cached.Files[archive].Category != library.UnverifiedPackage {
+		t.Fatal("incremental scan should reuse an unchanged record with a matching rules version")
+	}
+	refreshed, err := q.Scan(context.Background(), folder, true, nil)
+	if err != nil || !refreshed.Complete || refreshed.Files[archive].Category != library.PresumedGame ||
+		len(refreshed.Systems) != 1 || len(refreshed.Systems[0].Games) != 1 {
+		t.Fatalf("forced refresh should reclassify unchanged CPS3 ZIP: %+v (%v)", refreshed, err)
+	}
+	if len(probe.opened) != 0 {
+		t.Fatalf("quick catalog attempted to open files: %v", probe.opened)
+	}
+}
+
 func TestQuickCatalogReopensCacheAndDoesNotOpenPackages(t *testing.T) {
 	root, probe, browse := catalogFixture(t)
 	loose := writeCatalogFixture(t, root, "gba/Action.gba")
 	zip := writeCatalogFixture(t, root, "gba/Presumed.ZIP") // Its bytes aren't a ZIP. The index must never be opened.
-	sevenZip := writeCatalogFixture(t, root, "gba/Maybe.7z")
+	rar := writeCatalogFixture(t, root, "gba/Maybe.rar")
 	save := writeCatalogFixture(t, root, "gba/save/Action.sav")
 	writeCatalogFixture(t, root, "Novo Port/docs.txt")
 	if err := os.Symlink(filepath.Join(root, "gba"), filepath.Join(root, "Alias")); err != nil {
@@ -98,7 +161,7 @@ func TestQuickCatalogReopensCacheAndDoesNotOpenPackages(t *testing.T) {
 		totals = append(totals, progress.Total)
 	})
 	if !got.Complete || got.Files[loose].Category != "games" || got.Files[zip].Category != library.PresumedGame ||
-		got.Files[sevenZip].Category != library.UnverifiedPackage || got.Files[save].Category != "saves" ||
+		got.Files[rar].Category != library.UnverifiedPackage || got.Files[save].Category != "saves" ||
 		got.Sizes.Total != uint64(4*len("fixture")) || len(got.Systems[0].Games) != 2 {
 		t.Fatalf("quick result: %+v", got)
 	}

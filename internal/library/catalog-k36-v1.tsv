@@ -1,0 +1,135 @@
+3do	3do	.bin .chd .cue .iso
+advision	advision	.7z .bin .zip
+alg	alg	.alg
+amiga	amiga	.adf .hdf .ipf .lha .m3u .zip
+amigacd32	amigacd32	.ccd .chd .cue .iso .lha .m3u .mds .nrg
+amstradcpc	amstradcpc	.7z .cpc .dsk .zip
+apple2	apple2	.apple2 .do .dsk .hdv .po .sh .zip
+arcade	arcade	.7z .cue .zip
+arduboy	arduboy	.hex
+astrocade	astrocde	.7z .bin .zip
+atari2600	atari2600	.7z .a26 .bin .zip
+atari5200	atari5200	.7z .a52 .zip
+atari7800	atari7800	.7z .a78 .zip
+atari800	atari800	.7z .atr .rom .zip
+atarilynx	atarilynx	.7z .lnx .zip
+atarist	atarist	.dim .ipf .msa .st .stx .zip
+atarixegs	atarixegs	.7z .atr .atx .bin .car .rom .xex .zip
+bbcmicro	bbcmicro	.dsd .ssd
+bbk	bbk	.gam
+c128	c128	.7z .bin .cmd .crt .d2m .d4m .d64 .d6z .d71 .d7z .d80 .d81 .d82 .d8z .g41 .g4z .g64 .g6z .gz .m3u .nbz .nib .p00 .prg .t64 .tap .tcrt .vfl .vsf .x64 .x6z .zip
+c16	c16	.7z .bin .cmd .crt .d2m .d4m .d64 .d6z .d71 .d7z .d80 .d81 .d82 .d8z .g41 .g4z .g64 .g6z .gz .m3u .nbz .nib .p00 .prg .t64 .tap .tcrt .vfl .vsf .x64 .x6z .zip
+c64	c64	.7z .bin .cmd .crt .d2m .d4m .d64 .d6z .d71 .d7z .d80 .d81 .d82 .d8z .g41 .g4z .g64 .g6z .gz .m3u .nbz .nib .p00 .prg .t64 .tap .tcrt .vfl .vsf .x64 .x6z .zip
+cavestory	cavestory	.dll .exe .so
+channelf	channelf	.bin .chf .rom .zip
+coco	coco3	.bin .cas .ccc .dsk .rom .wav .zip
+coleco	coleco	.7z .cas .col .dsk .m3u .mx1 .mx2 .ri .rom .sc .sg .zip
+cps1	cps1	.7z .cue .zip
+cps2	cps2	.7z .cue .zip
+cps3	cps3	.7z .cue .zip
+daphne	daphne	.daphne
+doom	doom	.doom .sh .wad
+dragon32	dragon32	.bin .cas .ccc .dsk .rom .wav .zip
+dreamcast	dreamcast	.7z .cdi .chd .cue .gdi .m3u
+easyrpg	easyrpg	.easyrpg .zip
+enterprise	enterprise	.128 .bas .com .dsk .dtf .img .tap .trn
+famicom	famicom	.7z .nes .unf .unif .zip
+famicom disk system	fds	.7z .fds .nes .unf .unif .zip
+fbneo	fbneo	.7z .fid .hak .zip
+flash	flash	.swf
+gameandwatch	gameandwatch	.mgw
+gamegear	gamegear	.7z .bin .gg .zip
+gametank	gametank	.7z .gtr .zip
+gb	gb	.7z .dmg .gb .gbc .zip
+gba	gba	.7z .gb .gba .gbc .zip
+gbc	gbc	.7z .dmg .gb .gbc .zip
+genesis	genesis	.68k .7z .bin .chd .cue .gen .gg .iso .md .mdx .sg .sgd .smd .sms .zip
+gx4000	gx4000	.cpr .dsk .zip
+hbmame	hbmame	.7z .cue .zip
+intellivision	intellivision	.7z .bin .int .zip
+j2me	j2me	.jar
+jaguar	atarijaguar	.abs .bin .cof .j64 .jag .prg .rom
+krkr2	krkr2	.xp3
+love2d	love2d	.love
+lowresnx	lowresnx	.nx
+macintosh	vmac	.cmd .dsk .hvf .img .zip
+makecode	makecode	.pxt64
+mame2000	mame2000	.7z .chd .zip
+mame2003	mame2003	.7z .zip
+mame2010	mame	.7z .chd .zip
+mastersystem	mastersystem	.68k .7z .bin .chd .cue .gen .gg .iso .md .mdx .sg .sgd .smd .sms .zip
+megadrive	megadrive	.68k .7z .bin .chd .cue .gen .gg .iso .md .mdx .sg .sgd .smd .sms .zip
+megadrivemsu	msumd	.md
+megaduck	megaduck	.7z .bin .zip
+microvision	mv	.bin
+msdos	dos	.bat .com .conf .cue .dosz .exe .iso .m3u .zip
+msx	msx	.7z .cas .dsk .m3u .mx1 .mx2 .rom .zip
+msx2	msx2	.7z .cas .dsk .m3u .mx1 .mx2 .rom .zip
+n64	n64	.7z .n64 .v64 .z64 .zip
+n64dd	n64dd	.d64 .n64 .n64dd .ndd .z64
+naomi	naomi	.7z .bin .dat .ist .zip
+native32	native32	.sgm .smf .ssl .zip
+nds	nds	.7z .nds .zip
+neogeo	neogeo	.7z .cue .neo .zip
+neogeocd	neogeocd	.chd .cue .m3u
+nes	nes	.7z .nes .zip
+ngp	ngp	.7z .ngc .ngp .zip
+ngpc	ngpc	.7z .ngc .ngp .zip
+odyssey2	odyssey2	.bin
+onscripter	onscripter	.dat .txt
+openbor	openbor	.pak
+palm	palm	.img .prc
+pc98	pc98	.cmd .d88 .fdi .hdi .zip
+pcengine	pcengine	.7z .bin .pce .zip
+pcenginecd	pcenginecd	.ccd .chd .cue .img .iso .m3u .pce
+pcfx	pcfx	.ccd .chd .cue .toc .zip
+pico	pico	.68k .7z .bin .chd .cue .gen .gg .iso .md .mdx .sg .sgd .smd .sms .zip
+pico-8	pico-8/carts	.p8 .png
+piece	piece	.pex .pfi
+pokemonmini	pokemonmini	.7z .min .zip
+ports	ports	.sh
+ppsspp	psp	.chd .cso .iso .pbp
+pspminis	pspminis	.chd .cso .iso .pbp
+psx	psx	.7z .cbn .ccd .chd .cue .img .iso .m3u .mdf .pbp .toc .zip
+puzzlescript	puzzlescript	.pz .pzp
+pymo	pymo	.pymo
+satellaview	satellaview	.7z .bs .sfc .smc .zip
+saturn	saturn	.chd .cue .img .iso .m3u
+scummvm	scummvm	.scummvm
+scv	scv	.0 .bin .cart .rom .zip
+sega atomiswave	atomiswave	.7z .bin .ist .zip
+sega32x	sega32x	.32x .68k .7z .bin .chd .cue .gen .iso .md .smd .sms .zip
+segacd	segacd	.68k .7z .chd .cue .gen .gg .iso .m3u .md .mdx .sg .smd .sms .zip
+sfc	sfc	.7z .sfc .smc .zip
+sg-1000	sg-1000	.68k .7z .bin .chd .cue .gen .gg .iso .md .mdx .sg .sgd .smd .sms .zip
+sgb	sgb	.7z .dmg .gb .gbc .zip
+snes	snes	.7z .fig .sfc .smc .zip
+snes	sufami	.7z .smc .zip
+snes-hacks	snes-hacks	.7z .bs .bsx .dx2 .fig .gd3 .gd7 .sfc .smc .st .swc .zip
+snesmsu	snesmsu1	.7z .sfc .smc .zip
+solarus	solarus	.solarus .zip
+spmp8000	spmp8000	.bin
+supergrafx	supergrafx	.7z .ccd .chd .cue .pce .sgx .zip
+supervision	supervision	.7z .bin .zip
+thomson	thomson	.fd .k7 .m5 .m7 .rom .sap
+ti99	ti99	.ctg
+tic-80	tic80	.tic
+turbografx16	turbografx	.7z .chd .pce .zip
+turbografxcd	turbografxcd	.ccd .chd .cue .img .iso .m3u .pce .zip
+uzebox	uzebox	.uze
+vectrex	vectrex	.7z .vec .zip
+vic20	vic20	.20 .40 .60 .7z .a0 .b0 .bin .cmd .crt .d2m .d4m .d64 .d6z .d71 .d7z .d80 .d81 .d82 .d8z .g41 .g4z .g64 .g6z .gz .m3u .nbz .nib .p00 .prg .rom .t64 .tap .tcrt .vfl .vsf .x64 .x6z .zip
+videopac	videopac	.bin .zip
+videos	movies	.avi .mkv .mov .mp4 .mpeg
+videoton	tvc	.cas
+vircon32	vircon32	.v32
+virtualboy	virtualboy	.7z .vb .vboy .zip
+vmu	vmu	.bin .vms
+wasm-4	wasm4	.wasm
+wolf	wolf	.ecwolf .wolf
+wonderswan	wonderswan	.7z .pc2 .ws .wsc .zip
+wonderswancolor	wonderswancolor	.7z .pc2 .ws .wsc .zip
+x1	x1	.2d .2hd .88d .cmd .d88 .dup .dx1 .hdm .tfd .xdf .zip
+x68000	x68000	.2hd .88d .cmd .d88 .dim .dup .hdf .hdm .img .m3u .xdf .zip
+zx81	zx81	.p .tzx .zip
+zxspectrum	zxspectrum	.7z .dsk .gz .img .mgt .scl .sna .szx .tap .trd .tzx .udi .z80 .zip

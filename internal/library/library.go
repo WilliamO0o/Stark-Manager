@@ -102,6 +102,7 @@ type fileResult struct {
 }
 
 type scanner struct {
+	quickCatalog     bool
 	sizeIncomplete   bool
 	sizes            Sizes
 	browsing         bool
@@ -248,7 +249,12 @@ func (s *scanner) scanRoot(candidate RootCandidate, source *LocalSource) {
 			continue
 		}
 		if entry.IsDir() {
-			identity := identifyFolder(candidate.Path, entry.Name(), s.catalog)
+			var identity familyIdentity
+			if s.quickCatalog {
+				identity = identifyQuickFolder(candidate.Path, entry.Name())
+			} else {
+				identity = identifyFolder(candidate.Path, entry.Name(), s.catalog)
+			}
 			s.identities[child] = identity
 			if !auxiliary(name) || name == "ports" || identity.family == "support" || s.browsing || (s.options.Measure && s.options.Folder != "") {
 				s.jobs = append(s.jobs, folderJob{system: name, name: child, identity: identity, source: source})

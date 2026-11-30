@@ -94,6 +94,9 @@ func buildCatalogROMPlatforms() map[catalogLabel]string {
 }
 
 func catalogROMPlatform(entry CatalogEntry) string {
+	if entry.platform != "" {
+		return entry.platform
+	}
 	return catalogROMPlatforms[catalogLabel{normalized(entry.Name), normalized(entry.FullName)}]
 }
 

@@ -331,7 +331,7 @@ func runGUI(args []string, stdout, stderr io.Writer) int {
 }
 
 // guiInventoryInputs is called on the inventory worker so discovery never blocks SDL.
-func guiInventoryInputs(root fs.FS, roots []string) (diagnostic.StorageReport, library.UpdateOptions, []library.CatalogEntry, error) {
+func guiInventoryInputs(root fs.FS, roots []string) (diagnostic.StorageReport, library.UpdateOptions, error) {
 	storage := diagnostic.CollectStorage(root, nil)
 	options := library.UpdateOptions{Roots: roots, VolumeID: library.LocalVolumeID}
 	base, err := os.UserCacheDir()
@@ -345,7 +345,5 @@ func guiInventoryInputs(root fs.FS, roots []string) (diagnostic.StorageReport, l
 			options.Cache = &cache
 		}
 	}
-	home, _ := os.UserHomeDir()
-	catalog := systems.LibraryCatalog(root, home, os.Getenv("XDG_CONFIG_HOME"))
-	return storage, options, catalog, err
+	return storage, options, err
 }

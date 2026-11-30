@@ -13,6 +13,7 @@ import (
 var familyTable string
 
 type CatalogEntry struct {
+	platform     string
 	Name         string `json:"name"`
 	FullName     string `json:"fullname"`
 	Path         string `json:"path"`

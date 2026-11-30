@@ -34,8 +34,8 @@ func TestClosingBrowserSavesCheckpointForNextOpening(t *testing.T) {
 	b := openBrowser(Options{Load: func() LibraryView {
 		view := browse()
 		scan := view.Scan
-		view.Scan = func(ctx context.Context, path string, emit func(library.CatalogProgress)) (library.Snapshot, error) {
-			return scan(ctx, path, func(progress library.CatalogProgress) {
+		view.Scan = func(ctx context.Context, path string, reclassify bool, emit func(library.CatalogProgress)) (library.Snapshot, error) {
+			return scan(ctx, path, reclassify, func(progress library.CatalogProgress) {
 				emit(progress)
 				if progress.Files == 1 {
 					<-ctx.Done()
@@ -79,7 +79,7 @@ func TestBrowserCatalogPrioritizesSystemsAndDisplaysCachedResults(t *testing.T) 
 			{System: "gb", Path: "/a/gb", Identified: true, NeedsCatalog: true},
 			{System: "gba", Path: "/a/gba", Identified: true, Snapshot: &library.Snapshot{Complete: true, Empty: true}},
 			{System: "tools", Path: "/a/tools", Auxiliary: true, NeedsCatalog: true},
-		}}, Scan: func(ctx context.Context, folder string, emit func(library.CatalogProgress)) (library.Snapshot, error) {
+		}}, Scan: func(ctx context.Context, folder string, _ bool, emit func(library.CatalogProgress)) (library.Snapshot, error) {
 			started <- folder
 			if folder == "/a/gb" {
 				emit(library.CatalogProgress{Files: 3, Total: 8})
@@ -136,7 +136,7 @@ func TestBrowserCancelsPreviousRootAndIgnoresItsResult(t *testing.T) {
 		Load: func() LibraryView {
 			return LibraryView{Root: "/a", Inventory: library.BrowserInventory{Folders: []library.BrowserFolder{
 				{System: "gb", Path: "/a/gb", NeedsCatalog: true},
-			}}, Scan: func(ctx context.Context, folder string, emit func(library.CatalogProgress)) (library.Snapshot, error) {
+			}}, Scan: func(ctx context.Context, folder string, _ bool, emit func(library.CatalogProgress)) (library.Snapshot, error) {
 				close(started)
 				<-ctx.Done()
 				close(stopped)
@@ -170,11 +170,15 @@ func TestLibraryMenuRefreshesAllAndContextRefreshesSelected(t *testing.T) {
 		{System: "gb", Path: "/roms/gb", Identified: true},
 		{System: "snes", Path: "/roms/snes", Identified: true},
 	}
-	updated := make(chan string, 4)
+	type scanRequest struct {
+		path       string
+		reclassify bool
+	}
+	updated := make(chan scanRequest, 4)
 	browse := func() LibraryView {
 		return LibraryView{Root: "/roms", Inventory: library.BrowserInventory{Examined: []string{"/roms"}, Folders: folders},
-			Scan: func(_ context.Context, path string, _ func(library.CatalogProgress)) (library.Snapshot, error) {
-				updated <- path
+			Scan: func(_ context.Context, path string, reclassify bool, _ func(library.CatalogProgress)) (library.Snapshot, error) {
+				updated <- scanRequest{path, reclassify}
 				return library.Snapshot{Complete: true, Path: path}, nil
 			}}
 	}
@@ -188,7 +192,8 @@ func TestLibraryMenuRefreshesAllAndContextRefreshesSelected(t *testing.T) {
 	}
 	n.handle(confirm, now)
 	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 2 || <-updated != folders[0].Path || <-updated != folders[1].Path || b.state.catalogTotal != 2 {
+	if len(updated) != 2 || <-updated != (scanRequest{folders[0].Path, true}) ||
+		<-updated != (scanRequest{folders[1].Path, true}) || b.state.catalogTotal != 2 {
 		t.Fatal("refresh-all should scan all known folders, including those already cached")
 	}
 	n.handle(down, now)
@@ -198,12 +203,12 @@ func TestLibraryMenuRefreshesAllAndContextRefreshesSelected(t *testing.T) {
 	}
 	n.handle(confirm, now)
 	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 1 || <-updated != folders[1].Path || b.state.catalogTotal != 1 {
+	if len(updated) != 1 || <-updated != (scanRequest{folders[1].Path, false}) || b.state.catalogTotal != 1 {
 		t.Fatal("folder menu should only refresh the selected folder")
 	}
 	n.handle(refresh, now)
 	pollUntil(t, b, func() bool { return !b.state.busy })
-	if len(updated) != 1 || <-updated != folders[1].Path {
+	if len(updated) != 1 || <-updated != (scanRequest{folders[1].Path, false}) {
 		t.Fatal("R/X should apply the same scoped update")
 	}
 }
@@ -298,16 +303,16 @@ func TestLibraryFooterCountsAcrossFiltersAndCatalogUpdates(t *testing.T) {
 
 func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 	for _, tc := range []struct {
-		name, file, extensions, label string
-		games                         int
+		name, system, file, label string
+		games                     int
 	}{
-		{name: "loose", file: "Exemplo.sfc", games: 1},
-		{name: "presumed", file: "Exemplo.zip", extensions: ".sfc .zip", label: "Conteúdo não verificado", games: 1},
-		{name: "unverified", file: "Exemplo.7z", extensions: ".sfc .zip", label: "Pacote não verificado"},
+		{name: "loose", system: "snes", file: "Exemplo.sfc", games: 1},
+		{name: "presumed", system: "cps3", file: "jojoba.zip", label: "Conteúdo não verificado", games: 1},
+		{name: "unverified", system: "snes", file: "Exemplo.rar", label: "Pacote não verificado"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "run", "media", "EASYROMS")
-			folder := filepath.Join(root, "snes")
+			folder := filepath.Join(root, tc.system)
 			if err := os.MkdirAll(folder, 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -320,15 +325,9 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 			}
 			cache := library.Cache{Dir: t.TempDir()}
 			storage := diagnostic.CollectStorage(fstest.MapFS{}, nil)
-			var catalog []library.CatalogEntry
-			if tc.extensions != "" {
-				catalog = append(catalog, library.CatalogEntry{
-					Name: "snes", FullName: "Super NES", ResolvedPath: folder, Extension: tc.extensions,
-				})
-			}
 			browse := func() LibraryView {
 				q, report := library.BrowseQuickCatalog(os.DirFS("/"), storage, os.Lstat,
-					library.UpdateOptions{Roots: []string{root}, Cache: &cache}, root, catalog...)
+					library.UpdateOptions{Roots: []string{root}, Cache: &cache}, root)
 				return LibraryView{Inventory: report, Root: root, Scan: q.Scan}
 			}
 			b := openBrowser(Options{Load: browse, Reload: func(string) LibraryView { return browse() }})
@@ -348,17 +347,17 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 			}
 			b.refreshAll()
 			pollUntil(t, b, func() bool { return !b.state.busy })
-			snes := slices.IndexFunc(b.state.rows, func(row console) bool { return row.system == "snes" })
-			if snes < 0 || !b.state.selectedVisible() || b.state.console != snes {
-				t.Fatalf("SNES should be visible in Sistemas: %+v", b.state.rows)
+			system := slices.IndexFunc(b.state.rows, func(row console) bool { return row.system == tc.system })
+			if system < 0 || !b.state.selectedVisible() || b.state.console != system {
+				t.Fatalf("system should be visible in Sistemas: %+v", b.state.rows)
 			}
-			row := b.state.rows[snes]
+			row := b.state.rows[system]
 			summary := []string{"0 jogos", "1 jogos"}[tc.games]
 			if len(row.games) != tc.games || !strings.HasPrefix(row.counts, summary) || !b.state.rowVisible(row) {
-				t.Fatalf("SNES summary and visibility after refresh: %+v", row)
+				t.Fatalf("system summary and visibility after refresh: %+v", row)
 			}
 			if files := b.state.fileItems(row); len(files) != 1 || files[0].label != tc.label {
-				t.Fatalf("SNES inventory: %+v", files)
+				t.Fatalf("system inventory: %+v", files)
 			}
 			if with, without, other, total := b.state.folderCounts(); with != tc.games || without != 0 || other != 1 || total != 2 {
 				t.Fatalf("footer count = %d/%d/%d/%d", with, without, other, total)

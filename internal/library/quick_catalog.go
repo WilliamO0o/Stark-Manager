@@ -37,21 +37,18 @@ type QuickCatalog struct {
 	folders map[string]fs.FileInfo
 }
 
-func BrowseQuickCatalog(root fs.FS, storage diagnostic.StorageReport, lstat func(string) (fs.FileInfo, error), options UpdateOptions, activeRoot string, catalog ...CatalogEntry) (*QuickCatalog, BrowserInventory) {
+func BrowseQuickCatalog(root fs.FS, storage diagnostic.StorageReport, lstat func(string) (fs.FileInfo, error), options UpdateOptions, activeRoot string) (*QuickCatalog, BrowserInventory) {
 	options.automaticRoot, options.directRoots = activeRoot, true
 	s := scanner{
 		root: root, lstat: lstat, mountAt: storage.MountLookup(), options: options, browsing: true,
 		volumeIDs: make(map[string]string), identities: make(map[string]familyIdentity),
-		sharedExtensions: make(map[string]bool), catalog: catalog,
+		sharedExtensions: make(map[string]bool), quickCatalog: true,
 	}
 	for extension := range romSystemByExtension {
-		s.sharedExtensions[extension] = sharedROMExtension(extension, catalog)
+		s.sharedExtensions[extension] = sharedROMExtension(extension, recognitionEntries)
 	}
 	digest := sha256.New() // Fingerprints classification rules, not library contents.
-	fmt.Fprintf(digest, "quick:2 rules:%d\n", RulesVersion)
-	for _, entry := range catalog {
-		fmt.Fprintf(digest, "%q %q %q %q\n", entry.Name, entry.FullName, entry.ResolvedPath, entry.Extension)
-	}
+	fmt.Fprintf(digest, "quick:3 rules:%d\n%s", RulesVersion, recognitionData)
 	s.discover(storage)
 	q := &QuickCatalog{scanner: s, rules: fmt.Sprintf("%x", digest.Sum(nil)), deep: s.options.Cache,
 		jobs: make(map[string]folderJob), folders: make(map[string]fs.FileInfo)}
@@ -119,7 +116,7 @@ func BrowseQuickCatalog(root fs.FS, storage diagnostic.StorageReport, lstat func
 			if q.jobs[snapshot.Path].name != "" || (manifest != nil && !slices.Contains(manifest.CatalogFolders, name)) {
 				continue
 			}
-			identity := identifyFolder(activeRoot, path.Base(snapshot.Path), catalog)
+			identity := identifyQuickFolder(activeRoot, path.Base(snapshot.Path))
 			result.Folders = append(result.Folders, BrowserFolder{System: snapshot.System, Path: snapshot.Path,
 				Origin: path.Base(activeRoot), Snapshot: snapshot, Offline: true, NeedsCatalog: true,
 				Auxiliary: folderJob{system: snapshot.System, identity: identity}.auxiliary(), Identified: identity.family != ""})
@@ -317,14 +314,16 @@ func (c *catalogScan) classify(file catalogFile) (string, *ROMCheck) {
 }
 
 func catalogAcceptsPackage(name, extension string, entries []CatalogEntry) bool {
+	name = strings.ToLower(name)
 	deepest, accepted := 0, false
 	for _, entry := range entries {
-		if !strings.HasPrefix(name, entry.ResolvedPath+"/") || len(entry.ResolvedPath) < deepest {
+		resolved := strings.ToLower(entry.ResolvedPath)
+		if !strings.HasPrefix(name, resolved+"/") || len(resolved) < deepest {
 			continue
 		}
 		supported := slices.Contains(catalogExtensions(entry), extension)
-		if len(entry.ResolvedPath) > deepest {
-			deepest, accepted = len(entry.ResolvedPath), supported
+		if len(resolved) > deepest {
+			deepest, accepted = len(resolved), supported
 		} else {
 			accepted = accepted && supported
 		}
@@ -335,7 +334,7 @@ func catalogAcceptsPackage(name, extension string, entries []CatalogEntry) bool 
 // Scan checks directory entries once, then classifies their metadata. A canceled or
 // incomplete pass checkpoints its verified records without replacing the complete
 // inventory. Reopening re-lists the folder and reuses unchanged classifications.
-func (q *QuickCatalog) Scan(ctx context.Context, name string, emit func(CatalogProgress)) (Snapshot, error) {
+func (q *QuickCatalog) Scan(ctx context.Context, name string, reclassify bool, emit func(CatalogProgress)) (Snapshot, error) {
 	if emit == nil {
 		emit = func(CatalogProgress) {}
 	}
@@ -370,7 +369,7 @@ func (q *QuickCatalog) Scan(ctx context.Context, name string, emit func(CatalogP
 	records := make(map[string]FileRecord)
 	if previous != nil {
 		maps.Copy(records, previous.Files)
-		if previous.CatalogRules != q.rules {
+		if reclassify || previous.CatalogRules != q.rules {
 			for name, file := range records {
 				file.Reclassify = true
 				records[name] = file

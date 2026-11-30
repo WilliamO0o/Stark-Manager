@@ -604,6 +604,9 @@ func (s screen) inventoryDetails(d demo, row console) {
 		}
 	}
 	state := row.state
+	if row.unidentified && !row.pending {
+		state = "Sistema não identificado"
+	}
 	if d.activePath == row.path && d.activePath != "" {
 		state = "Em análise"
 	}
@@ -668,7 +671,7 @@ func (s screen) systemRow(y int32, row console, selected, focused bool) {
 	s.text(42, y, 1, white, fit(row.name, 19))
 	label := row.origin
 	if row.unidentified {
-		label = "Não identificada"
+		label = "Não identificado"
 	}
 	s.text(42, y+12, 1, muted, fit(label, 19))
 	if row.empty {
