@@ -234,7 +234,7 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 
 	systemsTitle := strings.ToUpper(systemViews[d.filter])
 	filesTitle := "JOGOS"
-	if d.selectedVisible() && (d.items()[d.console].unidentified || d.items()[d.console].auxiliary) {
+	if d.selectedVisible() && d.items()[d.console].otherFolder() {
 		filesTitle = "ARQUIVOS"
 	} else if d.selectedVisible() && len(d.items()[d.console].files) > 0 {
 		filesTitle = "JOGOS E PACOTES"
@@ -280,7 +280,7 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 			hint := "Sem jogos listados"
 			if d.showUnknown {
 				hint = "Sem desconhecidos listados"
-			} else if selected.unidentified || selected.auxiliary {
+			} else if selected.otherFolder() {
 				hint = "Sem arquivos listados"
 			}
 			s.text(210, 140, 1, muted, hint)
@@ -327,8 +327,8 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 			c = accent
 		}
 		status := d.status
-		withGames, withoutGames, auxiliary := d.folderCounts()
-		s.text(24, 461, 1, muted, fmt.Sprintf("%d com jogos | %d sem jogos | %d auxiliares", withGames, withoutGames, auxiliary))
+		withGames, withoutGames, other, total := d.folderCounts()
+		s.text(24, 461, 1, muted, fmt.Sprintf("%d com jogos | %d sem jogos | %d outras | %d total", withGames, withoutGames, other, total))
 		s.text(24, 413, 1, c, fit(status, 84))
 		note := d.note
 		if d.activePath != "" && !d.cancelling {
@@ -352,7 +352,7 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 
 func (s screen) drawGameDetails(d demo, row console, item game) {
 	section := "Detalhes do jogo"
-	if d.showUnknown || item.label == "Pacote não verificado" || row.unidentified || row.auxiliary {
+	if d.showUnknown || item.label == "Pacote não verificado" || row.otherFolder() {
 		section = "Detalhes do arquivo"
 	}
 	if !d.real {

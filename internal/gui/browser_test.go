@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -96,7 +98,7 @@ func TestBrowserCatalogPrioritizesSystemsAndDisplaysCachedResults(t *testing.T) 
 		t.Fatalf("catalog progress or cached result missing: %+v", d)
 	}
 	d.move(down)
-	if d.console != 1 || !d.busy {
+	if d.console != 2 || !d.busy {
 		t.Fatal("library navigation blocked by the queue")
 	}
 	close(resume)
@@ -280,8 +282,8 @@ func TestLibraryFooterCountsAcrossFiltersAndCatalogUpdates(t *testing.T) {
 		t.Helper()
 		for view := range systemViews {
 			b.state.setFilter(view)
-			if with, without, auxiliary := b.state.folderCounts(); with != wantWithGames || without != 1 || auxiliary != 1 {
-				t.Errorf("filter %d: counts = %d/%d/%d, want %d/1/1", view, with, without, auxiliary, wantWithGames)
+			if with, without, other, total := b.state.folderCounts(); with != wantWithGames || without != 1 || other != 2 || total != 6 {
+				t.Errorf("filter %d: counts = %d/%d/%d/%d, want %d/1/2/6", view, with, without, other, total, wantWithGames)
 			}
 		}
 	}
@@ -292,4 +294,82 @@ func TestLibraryFooterCountsAcrossFiltersAndCatalogUpdates(t *testing.T) {
 	checkpoint.Files = map[string]library.FileRecord{presumed: {Category: library.PresumedGame}}
 	b.applySnapshot(gb, checkpoint, nil)
 	checkCounts(2)
+}
+
+func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, extensions, label string
+		games                         int
+	}{
+		{name: "loose", file: "Exemplo.sfc", games: 1},
+		{name: "presumed", file: "Exemplo.zip", extensions: ".sfc .zip", label: "Conteúdo não verificado", games: 1},
+		{name: "unverified", file: "Exemplo.7z", extensions: ".sfc .zip", label: "Pacote não verificado"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "run", "media", "EASYROMS")
+			folder := filepath.Join(root, "snes")
+			if err := os.MkdirAll(folder, 0700); err != nil {
+				t.Fatal(err)
+			}
+			bgm := filepath.Join(root, "BGM")
+			if err := os.Mkdir(bgm, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bgm, "Faixa.ogg"), []byte("fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cache := library.Cache{Dir: t.TempDir()}
+			storage := diagnostic.CollectStorage(fstest.MapFS{}, nil)
+			var catalog []library.CatalogEntry
+			if tc.extensions != "" {
+				catalog = append(catalog, library.CatalogEntry{
+					Name: "snes", FullName: "Super NES", ResolvedPath: folder, Extension: tc.extensions,
+				})
+			}
+			browse := func() LibraryView {
+				q, report := library.BrowseQuickCatalog(os.DirFS("/"), storage, os.Lstat,
+					library.UpdateOptions{Roots: []string{root}, Cache: &cache}, root, catalog...)
+				return LibraryView{Inventory: report, Root: root, Scan: q.Scan}
+			}
+			b := openBrowser(Options{Load: browse, Reload: func(string) LibraryView { return browse() }})
+			defer b.close()
+			pollUntil(t, b, func() bool { return !b.state.busy })
+			if err := os.WriteFile(filepath.Join(folder, tc.file), []byte("test metadata only"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "loose" {
+				aux := filepath.Join(folder, "media")
+				if err := os.Mkdir(aux, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(aux, "Ignorar.sfc"), []byte("fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.refreshAll()
+			pollUntil(t, b, func() bool { return !b.state.busy })
+			snes := slices.IndexFunc(b.state.rows, func(row console) bool { return row.system == "snes" })
+			if snes < 0 || !b.state.selectedVisible() || b.state.console != snes {
+				t.Fatalf("SNES should be visible in Sistemas: %+v", b.state.rows)
+			}
+			row := b.state.rows[snes]
+			summary := []string{"0 jogos", "1 jogos"}[tc.games]
+			if len(row.games) != tc.games || !strings.HasPrefix(row.counts, summary) || !b.state.rowVisible(row) {
+				t.Fatalf("SNES summary and visibility after refresh: %+v", row)
+			}
+			if files := b.state.fileItems(row); len(files) != 1 || files[0].label != tc.label {
+				t.Fatalf("SNES inventory: %+v", files)
+			}
+			if with, without, other, total := b.state.folderCounts(); with != tc.games || without != 0 || other != 1 || total != 2 {
+				t.Fatalf("footer count = %d/%d/%d/%d", with, without, other, total)
+			}
+			b.state.setFilter(2)
+			if !b.state.selectedVisible() || b.state.rows[b.state.console].name != "BGM" {
+				t.Fatalf("BGM should be visible in Outras pastas: %+v", b.state)
+			}
+			if files := b.state.fileItems(b.state.rows[b.state.console]); len(files) != 1 || files[0].title != "Faixa.ogg" {
+				t.Fatalf("BGM files should remain available: %+v", files)
+			}
+		})
+	}
 }

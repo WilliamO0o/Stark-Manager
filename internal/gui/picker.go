@@ -57,16 +57,6 @@ func (p *folderPicker) show(page pickerPage) {
 	}
 }
 
-func homeFolderPicker() *folderPicker {
-	p := &folderPicker{}
-	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		p.enter(home)
-	} else {
-		p.listing.err = errHomeUnavailable
-	}
-	return p
-}
-
 func (p *folderPicker) enter(path string) {
 	p.returnPage, p.base = p.page, path
 	p.open(path)

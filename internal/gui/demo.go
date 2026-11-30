@@ -64,6 +64,10 @@ func (d demo) items() []console {
 	return consoles
 }
 
+func (row console) otherFolder() bool {
+	return row.auxiliary || row.unidentified || row.system == "ports"
+}
+
 func (d demo) rowVisible(row console) bool {
 	if !d.real {
 		return true
@@ -72,17 +76,21 @@ func (d demo) rowVisible(row console) bool {
 	case 1:
 		return row.withoutGames
 	case 2:
-		return row.auxiliary
+		return row.otherFolder()
 	default:
-		return !row.withoutGames && !row.auxiliary
+		return !row.withoutGames && !row.otherFolder()
 	}
 }
 
-func (d demo) folderCounts() (withGames, withoutGames, auxiliary int) {
+func (d demo) folderCounts() (withGames, withoutGames, other, total int) {
 	for _, row := range d.rows {
+		if row.system == "" {
+			continue
+		}
+		total++
 		switch {
-		case row.auxiliary:
-			auxiliary++
+		case row.otherFolder():
+			other++
 		case !row.offline && row.withGames:
 			withGames++
 		case !row.offline && row.withoutGames:
@@ -132,13 +140,10 @@ func (d *demo) ensureVisible() {
 }
 
 func (d demo) fileItems(row console) []game {
-	if d.real && (row.unidentified || row.auxiliary) && !d.showUnknown && row.files != nil {
-		return row.files
-	}
 	if d.real && d.showUnknown {
 		return row.unknown
 	}
-	if row.files != nil && !row.unidentified && !row.auxiliary {
+	if row.files != nil {
 		return row.files
 	}
 	return row.games

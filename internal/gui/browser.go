@@ -348,12 +348,15 @@ func durationText(duration time.Duration) string {
 
 func inventoryRow(folder library.BrowserFolder) console {
 	row := console{name: folder.System, system: folder.System, path: folder.Path, origin: folder.Origin, state: folder.State, auxiliary: folder.Auxiliary, console: folder.Console}
-	row.pending, row.unidentified = folder.NeedsCatalog, folder.NeedsCatalog && !folder.Identified && !folder.Auxiliary
+	row.pending = folder.NeedsCatalog
+	row.unidentified = folder.System != "" && !folder.Identified && !folder.Auxiliary
 	if row.state == "" {
 		row.state = "Sem cache valido"
 	}
 	if row.system == "" {
 		row.name = row.origin
+	} else if row.unidentified && row.path != "" {
+		row.name = filepath.Base(row.path)
 	}
 	row.total, row.gameSize, row.saveSize = "não calculado", "não calculado", "não calculado"
 	row.empty, row.offline = folder.State == "Pasta vazia", folder.Offline
@@ -402,7 +405,7 @@ func inventoryRow(folder library.BrowserFolder) console {
 			item := game{title: filepath.Base(path), source: folder.Origin, path: path, label: "Pacote não verificado"}
 			row.files = append(row.files, item)
 		}
-		if row.auxiliary || !folder.Identified {
+		if row.otherFolder() {
 			for _, item := range system.Files {
 				if item.Category == library.UnverifiedPackage {
 					continue
@@ -426,12 +429,13 @@ func inventoryRow(folder library.BrowserFolder) console {
 			}
 		}
 	}
-	if !row.auxiliary && folder.Identified && len(row.files) > 0 {
+	if !row.otherFolder() && len(row.files) > 0 {
 		row.files = append(append([]game(nil), row.games...), row.files...)
 	}
 	for _, ports := range snapshot.Ports {
 		launchers += ports.LauncherCount
 		for _, file := range ports.Files {
+			row.files = append(row.files, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path})
 			if file.Category == "unknown" {
 				row.unknown = append(row.unknown, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path})
 			}
@@ -447,10 +451,9 @@ func inventoryRow(folder library.BrowserFolder) console {
 	if snapshot.Empty {
 		row.empty, row.total = true, "0 B"
 	}
-	gameSystem := folder.Identified && !folder.Auxiliary && row.system != "ports"
+	gameSystem := row.system != "" && !row.otherFolder()
 	row.withGames = gameSystem && len(row.games) > 0
 	if snapshot.CatalogRules != "" {
-		row.unidentified = !folder.Identified && !folder.Auxiliary
 		row.withoutGames = gameSystem &&
 			snapshot.Complete && !folder.NeedsCatalog && !folder.Offline && len(row.games) == 0 && packages == 0
 	}

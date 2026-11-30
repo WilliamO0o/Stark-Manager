@@ -7,7 +7,7 @@ const carouselDuration = 220 * time.Millisecond
 
 var homeItems = [...]string{"Bibliotecas", "Diagnóstico", "Demonstração", "Comparação"}
 
-var systemViews = [...]string{"Sistemas", "Pastas sem jogos", "Auxiliares"}
+var systemViews = [...]string{"Sistemas", "Pastas sem jogos", "Outras pastas"}
 
 type libraryMenu struct {
 	selected int
@@ -73,7 +73,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 				switch n.picker.page {
 				case pickerPrimarySettings:
 					if n.picker.selected == 0 {
-						n.picker = homeFolderPicker()
+						n.picker.show(pickerMenu)
 					} else {
 						n.browser.changeRoot("")
 						n.picker = nil

@@ -48,7 +48,7 @@ func BrowseQuickCatalog(root fs.FS, storage diagnostic.StorageReport, lstat func
 		s.sharedExtensions[extension] = sharedROMExtension(extension, catalog)
 	}
 	digest := sha256.New() // Fingerprints classification rules, not library contents.
-	fmt.Fprintf(digest, "quick:1 rules:%d\n", RulesVersion)
+	fmt.Fprintf(digest, "quick:2 rules:%d\n", RulesVersion)
 	for _, entry := range catalog {
 		fmt.Fprintf(digest, "%q %q %q %q\n", entry.Name, entry.FullName, entry.ResolvedPath, entry.Extension)
 	}
@@ -344,6 +344,7 @@ func (q *QuickCatalog) Scan(ctx context.Context, name string, emit func(CatalogP
 		return Snapshot{}, errors.New("pasta fora da biblioteca ativa")
 	}
 	s := &q.scanner
+	s.active = job
 	mount := s.scanMount(name, job.source)
 	if mount == nil || mount.Filesystem == "autofs" {
 		return Snapshot{}, errors.New("montagem indisponível")

@@ -17,7 +17,7 @@ func TestNavigationRestoresLibraryAndLoadsOnce(t *testing.T) {
 		var result library.BrowserInventory
 		for i := range 7 {
 			result.Folders = append(result.Folders, library.BrowserFolder{
-				System: "gba", Origin: "EASYROMS", Path: fmt.Sprintf("/a/system%d", i),
+				System: "gba", Origin: "EASYROMS", Path: fmt.Sprintf("/a/system%d", i), Identified: true,
 			})
 		}
 		var games []library.Game
@@ -225,8 +225,12 @@ func TestLibraryPickerStartsWithPlacesAndManagesOnePath(t *testing.T) {
 		t.Fatal("P/Y should open management for the configured folder")
 	}
 	n.handle(confirm, now)
-	if n.picker == nil || n.picker.path != home {
-		t.Fatal("changing the folder should open the picker at home")
+	if n.picker == nil || n.picker.page != pickerMenu || n.picker.count() != 2 || n.picker.path != "" || n.picker.loading != nil {
+		t.Fatal("changing the folder should open the places menu before reading the home directory")
+	}
+	n.handle(confirm, now)
+	if n.picker.page != pickerDirectory || n.picker.path != home {
+		t.Fatal("Pasta pessoal should open home when changing folders")
 	}
 	n.handle(back, now)
 	if n.browser.state.libraryRoot != home {
