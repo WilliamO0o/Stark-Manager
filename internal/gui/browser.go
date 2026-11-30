@@ -405,7 +405,7 @@ func (b *browser) poll() {
 		now := time.Now()
 		d.status = fmt.Sprintf("%s · %s", status, durationText(now.Sub(d.started)))
 		if status == "Catalogação concluída" {
-			b.successUntil = now.Add(3 * time.Second)
+			b.successUntil = now.Add(5 * time.Second)
 		}
 	default:
 	}

@@ -169,16 +169,27 @@ func (s screen) drawNavigation(n navigation, now time.Time, elapsed time.Duratio
 		}
 	}
 	s.r.SetClipRect(nil)
-	if n.browser != nil && n.browser.state.inspecting && (!n.inLibrary || n.page != 0 || n.menu != nil || n.picker != nil ||
-		n.browser.state.expanded && (n.browser.state.activePath == "" || n.browser.state.cancelling)) {
-		s.x = 0
+	if n.browser != nil {
 		d := n.browser.state
-		s.box(0, 430, 640, 50, panel)
-		s.text(24, 434, 1, accent, fit(d.status, 84))
-		if d.activePath != "" && !d.cancelling {
-			s.drawCatalogProgress(d, 449)
+		libraryVisible := n.inLibrary && n.page == 0 && n.picker == nil
+		if d.activePath != "" || d.inspecting || libraryVisible {
+			s.x = 0
+			s.box(0, 458, 640, 22, panel)
+			s.drawLibraryStatus(d)
+			if !d.cancelling && (d.activePath != "" || d.inspecting) && (!libraryVisible || d.expanded) {
+				s.box(412, 436, 204, 16, panel)
+				s.text(420, 437, 1, muted, "C/Start: cancelar análise")
+			}
 		}
-		s.text(24, 464, 1, muted, "C/Start: cancelar análise")
+	}
+	if n.confirmExit {
+		s.x = 0
+		s.rounded(129, 166, 382, 142, rule)
+		s.rounded(130, 167, 380, 140, panel)
+		s.text(159, 188, 1, white, "Quer mesmo sair do Stark Manager?")
+		s.row(159, 217, 151, "Não", !n.exitYes, true)
+		s.row(329, 217, 151, "Sim", n.exitYes, true)
+		s.text(159, 268, 1, muted, "A/Enter: confirmar | B/Esc: voltar")
 	}
 }
 
@@ -223,10 +234,10 @@ func (s screen) drawHome(position float64, demoOnly bool, elapsed time.Duration)
 	s.box(0, 402, 640, 78, panel)
 	s.box(0, 402, 640, 1, rule)
 	s.text(24, 418, 1, white, "Esquerda / direita: navegar")
-	s.text(24, 444, 1, muted, "A / Enter: abrir    B / Esc: sair")
+	s.text(24, 437, 1, muted, "A / Enter: abrir    B / Esc: sair")
 	if s.version != "" {
 		label := "v" + s.version
-		s.text(616-int32(len(label))*7, 458, 1, muted, label)
+		s.text(39+int32(len("STARK MANAGER"))*14+12, 34, 1, muted, label)
 	}
 }
 
@@ -358,7 +369,8 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 			controls = d.note
 		}
 		s.text(24, 364, 1, muted, controls)
-		s.text(24, 383, 1, muted, fit(d.actionHint(), 84))
+		s.text(24, 383, 1, muted, fit(d.actionHint(), 68))
+		s.text(518, 383, 1, accent, "M/Select: menu")
 	} else {
 		s.text(24, 373, 1, muted, "Setas / direcional: navegar")
 		s.text(325, 373, 1, muted, d.actionHint())
@@ -366,35 +378,16 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 	s.box(0, 402, 640, 78, panel)
 	s.box(0, 402, 640, 1, rule)
 	if d.real {
-		c := white
-		if d.busy {
-			c = accent
-		}
-		status := d.status
-		duration, success := strings.CutPrefix(status, "Catalogação concluída · ")
 		withGames, withoutGames, other, total := d.folderCounts()
-		s.text(24, 461, 1, muted, fmt.Sprintf("%d com jogos | %d sem jogos | %d outras | %d total", withGames, withoutGames, other, total))
-		if d.activePath != "" && !d.cancelling && d.catalogTotal > 1 && !d.inspecting {
-			s.drawQueueProgress(d, 413)
-		} else if success {
-			s.drawCatalogSuccess(duration)
-			s.text(24, 429, 1, muted, fit(d.note, 84))
-		} else {
-			s.text(24, 413, 1, c, fit(status, 84))
-			if d.activePath != "" && !d.cancelling {
-				s.drawCatalogProgress(d, 429)
-			} else {
-				s.text(24, 429, 1, muted, fit(d.note, 84))
-			}
-		}
+		s.text(24, 431, 1, muted, fmt.Sprintf("%d com jogos | %d sem jogos | %d outras | %d total", withGames, withoutGames, other, total))
+		s.text(24, 445, 1, muted, fit(d.note, 84))
 		if d.libraryLocation != "" {
 			location := displayRunes("Local da biblioteca: " + d.libraryLocation)
 			if len(location) > 84 {
 				location = append(append(location[:59:59], []rune("…")...), location[len(location)-22:]...)
 			}
-			s.text(24, 445, 1, white, string(location))
+			s.text(24, 413, 1, white, string(location))
 		}
-		s.text(518, 461, 1, accent, "M/Select: menu")
 		return
 	}
 	stage, progress := simulation(elapsed)
@@ -452,23 +445,14 @@ func (s screen) drawGameDetails(d demo, row console, item game) {
 		hint += " | M/Select: menu"
 	}
 	s.text(24, 420, 1, white, hint)
-	if d.activePath != "" && !d.cancelling {
-		if d.catalogTotal > 1 && !d.inspecting {
-			s.drawQueueProgress(d, 437)
-		} else {
-			s.text(24, 437, 1, accent, fit(d.status, 84))
-			s.drawCatalogProgress(d, 451)
-		}
-		s.text(24, 465, 1, muted, "C/Start: cancelar análise")
-	}
 }
 
 var catalogDurationFormat = strings.NewReplacer(".", ",", "ms", " ms", "s", " s", "m", " min ", "h", " h ")
 
-func (s screen) drawCatalogSuccess(duration string) {
+func (s screen) drawCatalogSuccess(duration string, line int32) {
 	const label = "Catalogação concluída"
-	s.text(24, 413, 1, completed, label)
-	const y = 419
+	s.text(24, line, 1, completed, label)
+	y := line + 6
 	x := 24 + int32(len([]rune(label)))*7 + 10
 	s.color(completed)
 	for dy := int32(-5); dy <= 5; dy++ {
@@ -483,13 +467,48 @@ func (s screen) drawCatalogSuccess(duration string) {
 	s.color(completed)
 	s.r.DrawLine(s.x+x-2, y, s.x+x-1, y+2)
 	s.r.DrawLine(s.x+x-1, y+2, s.x+x+3, y-2)
-	s.text(x+12, 413, 1, completed, "| "+catalogDurationFormat.Replace(duration))
+	s.text(x+12, line, 1, completed, "| "+catalogDurationFormat.Replace(duration))
 }
 
-func (s screen) drawQueueProgress(d demo, y int32) {
-	done, total := d.catalogIndex-1, d.catalogTotal
+func (s screen) drawLibraryStatus(d demo) {
+	const y = 462
+	if duration, success := strings.CutPrefix(d.status, "Catalogação concluída · "); success {
+		s.drawCatalogSuccess(duration, y)
+		return
+	}
+	status, done, total := d.status, d.verified, d.fileTotal
+	if d.activePath == "" || d.cancelling {
+		color := white
+		if d.busy {
+			color = accent
+		}
+		s.text(24, y, 1, color, fit(status, 84))
+		return
+	}
+	switch {
+	case d.inspecting:
+		status = strings.Replace(status, "Analisando pacotes ", "Pasta ", 1)
+		if total < 0 {
+			status += " | Preparando a inspeção…"
+		} else if total == 0 {
+			status += " | Sem pacotes nesta pasta"
+		}
+	case d.catalogTotal > 1:
+		status = strings.Replace(status, "Analisando ", "Analisando pasta ", 1)
+		done, total = d.catalogIndex-1, d.catalogTotal
+	case total < 0:
+		status += " | Listando arquivos…"
+	}
+	if total > 0 {
+		s.drawWideProgress(y, status, done, total)
+	} else {
+		s.text(24, y, 1, accent, fit(status, 84))
+	}
+}
+
+func (s screen) drawWideProgress(y int32, status string, done, total int) {
+	done = min(done, total)
 	percent := fmt.Sprintf("%d%%", (100*done+total/2)/total)
-	status := strings.Replace(d.status, "Analisando ", "Analisando pasta ", 1)
 	s.text(24, y, 1, accent, fit(status, 78))
 	s.font.SetColorMod(255, 255, 255)
 	x := 616 - int32(len(percent))*9
@@ -502,42 +521,10 @@ func (s screen) drawQueueProgress(d demo, y int32) {
 		s.r.Copy(s.font, &src, &dst)
 		x += 9
 	}
-	const barWidth = 592
-	s.rounded(24, y+17, barWidth, 7, rule)
-	if width := int32(barWidth * done / total); width > 4 {
-		s.rounded(24, y+17, width, 7, accent)
-	} else if width > 0 {
-		s.box(24, y+19, width, 3, accent)
-	}
-}
-
-func (s screen) drawCatalogProgress(d demo, y int32) {
-	done, total := d.verified, d.fileTotal
-	if total < 0 {
-		label := "Listando arquivos…"
-		if d.inspecting {
-			label = "Localizando pacotes…"
-		}
-		if done > 0 {
-			label = fmt.Sprintf("%d arquivos verificados · total indisponível", done)
-		}
-		s.text(24, y, 1, muted, label)
-		return
-	} else {
-		kind := "arquivos"
-		if d.inspecting {
-			kind = "pacotes"
-		}
-		s.text(24, y, 1, muted, fmt.Sprintf("%d de %d %s verificados", done, total, kind))
-	}
-	s.rounded(340, y+2, 276, 7, rule)
-	if total > 0 {
-		width := int32(276 * min(done, total) / total)
-		if width > 4 {
-			s.rounded(340, y+2, width, 7, accent)
-		} else if width > 0 {
-			s.box(340, y+4, width, 3, accent)
-		}
+	const barWidth = 640
+	s.box(0, 478, barWidth, 2, rule)
+	if width := int32(barWidth * done / total); width > 0 {
+		s.box(0, 478, width, 2, accent)
 	}
 }
 
@@ -554,8 +541,9 @@ func (s screen) drawLibraryMenu(menu libraryMenu, b *browser) {
 				count = fmt.Sprintf("Pacotes a verificar: %d", n)
 			}
 			s.text(25, 139, 1, white, count)
-			s.text(25, 160, 1, muted, "A análise pode demorar.")
-			y = 185
+			s.text(25, 160, 1, muted, "A primeira inspeção costuma demorar mais.")
+			s.text(25, 176, 1, muted, "As próximas reaproveitam resultados válidos.")
+			y = 206
 		}
 	default:
 		if menu.folder {

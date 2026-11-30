@@ -35,16 +35,16 @@ func TestLibraryFiniteNameScroll(t *testing.T) {
 
 func TestLibrarySuccessExpiresAndIsClearedOnReturn(t *testing.T) {
 	now := time.Unix(100, 0)
-	b := &browser{state: demo{status: "Catalogação concluída · 2.4s"}, successUntil: now.Add(3 * time.Second)}
-	b.expireSuccess(now.Add(2 * time.Second))
+	b := &browser{state: demo{status: "Catalogação concluída · 2.4s"}, successUntil: now.Add(5 * time.Second)}
+	b.expireSuccess(now.Add(4 * time.Second))
 	if b.state.status == "Biblioteca pronta" {
-		t.Fatal("success disappeared before three seconds")
+		t.Fatal("success disappeared before five seconds")
 	}
-	b.expireSuccess(now.Add(3 * time.Second))
+	b.expireSuccess(now.Add(5 * time.Second))
 	if b.state.status != "Biblioteca pronta" {
 		t.Fatal("success did not expire")
 	}
-	b.state.status, b.successUntil = "Catalogação concluída · 2.4s", now.Add(3*time.Second)
+	b.state.status, b.successUntil = "Catalogação concluída · 2.4s", now.Add(5*time.Second)
 	n := navigation{browser: b}
 	n.handle(confirm, now)
 	if b.state.status != "Biblioteca pronta" {

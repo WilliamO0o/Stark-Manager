@@ -59,10 +59,34 @@ func TestNavigationRestoresLibraryAndLoadsOnce(t *testing.T) {
 	if n.browser != first || !reflect.DeepEqual(n.browser.state, saved) || len(loads) != 1 {
 		t.Fatal("reopening should reuse the browser, selection, and scroll")
 	}
-	// Back at home exits once the return animation is complete.
+	// Back at home opens confirmation once the return animation is complete.
 	n.handle(back, now.Add(slideDuration))
-	if !n.handle(back, now.Add(2*slideDuration)) {
-		t.Fatal("back at home should exit")
+	if n.handle(back, now.Add(2*slideDuration)) || !n.confirmExit {
+		t.Fatal("back at home should ask before exiting")
+	}
+}
+
+func TestHomeExitConfirmation(t *testing.T) {
+	var n navigation
+	now := time.Unix(100, 0)
+	if n.handle(back, now) || !n.confirmExit || n.exitYes {
+		t.Fatal("Esc/B should open confirmation with Não selected")
+	}
+	if n.handle(confirm, now) || n.confirmExit {
+		t.Fatal("confirming Não should keep the app open")
+	}
+	n.handle(back, now)
+	n.handle(right, now)
+	if n.handle(back, now) || n.confirmExit {
+		t.Fatal("Esc/B should dismiss the dialog even after selecting Sim")
+	}
+	n.handle(back, now)
+	if n.exitYes {
+		t.Fatal("opening a new dialog should default to Não")
+	}
+	n.handle(right, now)
+	if !n.handle(confirm, now) {
+		t.Fatal("only confirming Sim should exit")
 	}
 }
 

@@ -68,21 +68,59 @@ func TestSDLFrameAndKeyboard(t *testing.T) {
 		color                               ink
 	}{
 		{"queue starts with an empty track while listing", 1, 61, 0, -1, 28, rule},
-		{"queue first completed folder fills the track", 2, 61, 0, -1, 30, accent},
-		{"28 completed folders stay filled while folder 29 lists", 29, 61, 0, -1, 294, accent},
-		{"file progress does not fill the remainder of a queue", 29, 61, 8, 8, 295, rule},
+		{"queue first completed folder fills the track", 2, 61, 0, -1, 4, accent},
+		{"28 completed folders stay filled while folder 29 lists", 29, 61, 0, -1, 292, accent},
+		{"file progress does not fill the remainder of a queue", 29, 61, 8, 8, 293, rule},
 		{"single folder listing has no determinate bar", 1, 1, 0, -1, 350, panel},
-		{"single folder uses verified files for the bar", 1, 1, 3, 8, 442, accent},
-		{"single folder track ends its fill after three of eight", 1, 1, 3, 8, 443, rule},
+		{"single folder uses verified files for the bar", 1, 1, 3, 8, 239, accent},
+		{"single folder track ends its fill after three of eight", 1, 1, 3, 8, 240, rule},
 	} {
-		view.draw(demo{real: true, busy: true, activePath: "/roms/neogeo", catalogIndex: sample.index,
-			catalogTotal: sample.folders, verified: sample.verified, fileTotal: sample.fileTotal}, 0)
-		area.X, area.Y = sample.x, 434
+		view.box(0, 458, 640, 22, panel)
+		view.drawLibraryStatus(demo{real: true, busy: true, activePath: "/roms/neogeo", catalogIndex: sample.index,
+			catalogTotal: sample.folders, verified: sample.verified, fileTotal: sample.fileTotal})
+		area.X, area.Y = sample.x, 478
 		if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
 			t.Fatal(err)
 		}
 		if want := [4]byte{sample.color[0], sample.color[1], sample.color[2], 255}; pixel != want {
 			t.Errorf("%s: progress bar pixel = %v, want %v", sample.name, pixel, want)
+		}
+	}
+	for _, folders := range []int{1, 12} {
+		current := demo{real: true, busy: true, inspecting: true, activePath: "/roms/snes",
+			catalogIndex: min(folders, 4), catalogTotal: folders, status: "Analisando pacotes · SNES"}
+		for _, sample := range []struct {
+			total int
+			x     int32
+			color ink
+		}{{-1, 200, panel}, {8, 239, accent}, {8, 240, rule}} {
+			current.verified, current.fileTotal = 3, sample.total
+			view.box(0, 458, 640, 22, panel)
+			view.drawLibraryStatus(current)
+			area.X, area.Y = sample.x, 478
+			if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
+				t.Fatal(err)
+			}
+			if want := [4]byte{sample.color[0], sample.color[1], sample.color[2], 255}; pixel != want {
+				t.Errorf("package progress for %d folders, total %d, x=%d: got %v, want %v", folders, sample.total, sample.x, pixel, want)
+			}
+		}
+	}
+	frame := time.Unix(200, 0)
+	running := &browser{state: demo{real: true, busy: true, inspecting: true, activePath: "/roms/snes", verified: 3, fileTotal: 8}}
+	for _, transition := range []navigation{
+		{browser: running},
+		{browser: running, inLibrary: true, started: frame.Add(-slideDuration / 2)},
+		{browser: running, inLibrary: true},
+		{browser: running, started: frame.Add(-slideDuration / 2)},
+	} {
+		view.drawNavigation(transition, frame, 0)
+		area.X, area.Y = 239, 479
+		if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
+			t.Fatal(err)
+		}
+		if pixel != [4]byte{accent[0], accent[1], accent[2], 255} {
+			t.Fatalf("progress moved during navigation: %v", pixel)
 		}
 	}
 	area.Y = 450

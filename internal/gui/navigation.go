@@ -119,6 +119,8 @@ type navigation struct {
 	page            int
 	selected        int
 	inLibrary       bool
+	confirmExit     bool
+	exitYes         bool
 	started         time.Time
 	carouselStarted time.Time
 	carouselFrom    float64
@@ -126,7 +128,21 @@ type navigation struct {
 }
 
 func (n *navigation) handle(a action, now time.Time) (quit bool) {
-	if a == cancelAnalysis && n.browser != nil && n.browser.state.inspecting {
+	if n.confirmExit {
+		switch a {
+		case left:
+			n.exitYes = false
+		case right:
+			n.exitYes = true
+		case confirm:
+			n.confirmExit = false
+			return n.exitYes
+		case back:
+			n.confirmExit = false
+		}
+		return false
+	}
+	if a == cancelAnalysis && n.browser != nil && (n.browser.state.inspecting || n.browser.task != nil) {
 		n.browser.cancelRefresh()
 		return false
 	}
@@ -261,7 +277,9 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 		n.page = n.selected
 		n.slide(true, now)
 	case back:
-		return now.Sub(n.started) >= slideDuration
+		if now.Sub(n.started) >= slideDuration {
+			n.confirmExit, n.exitYes = true, false
+		}
 	}
 	return false
 }
