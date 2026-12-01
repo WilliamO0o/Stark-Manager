@@ -1,0 +1,113 @@
+#!/bin/sh
+set -eu
+
+fail() { printf '%s\n' "Stark Manager: $*" >&2; exit 1; }
+admin() { if [ -n "$root" ]; then "$@"; else sudo -n "$@"; fi; }
+# The port shell owns the firmware's perfmax / perfnorm chain.
+proc_start() {
+    awk '{ sub(/^.*\) /, ""); if (NF >= 20) print $20 }' "/proc/$1/stat" 2>/dev/null
+}
+
+refresh_list() {
+    local unit pid main generation start command worker
+    unit=emulationstation.service
+    main=$(systemctl show "$unit" -p MainPID --value) || return 1
+    generation=$(systemctl show "$unit" -p InvocationID --value) || return 1
+    case "$main" in ''|0|*[!0-9]*) return 1;; esac
+    [ -n "$generation" ] || return 1
+    [ "$(systemctl show "$unit" -p User --value)" = ark ] || return 1
+    [ "$(systemctl show "$unit" -p FragmentPath --value)" = /etc/systemd/system/emulationstation.service ] || return 1
+    pid=$PPID
+    while [ "$pid" -gt 1 ] && [ "$pid" -ne "$main" ]; do
+        command=$(tr '\000' ' ' <"/proc/$pid/cmdline") || return 1
+        case "$command" in
+            *"sudo perfmax "*"nice -n -19 "*"sudo perfnorm"*)
+                grep -Fxq '0::/system.slice/emulationstation.service' "/proc/$pid/cgroup" || return 1
+                start=$(proc_start "$pid") || return 1
+                [ -n "$start" ] || return 1
+                worker=$(cat <<'STARK_REFRESH_WORKER'
+@REFRESH_WORKER@
+STARK_REFRESH_WORKER
+)
+                sudo -n /usr/bin/systemd-run --quiet --no-block --collect \
+                    --expand-environment=no --unit=stark-ports-refresh.service \
+                    --uid=ark /bin/sh -c "$worker" stark-refresh "$pid" "$start" "$main" "$generation" /proc 90
+                return $?
+                ;;
+        esac
+        pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status") || return 1
+        case "$pid" in ''|*[!0-9]*) return 1;; esac
+    done
+    return 1
+}
+
+root=
+if [ -n "${DESTDIR:-}" ]; then
+    root=$(CDPATH='' cd -- "$DESTDIR" && pwd -P)
+    [ "$root" != / ] || fail "DESTDIR não pode ser /."
+else
+    [ "$(uname -m)" = aarch64 ] || fail "Este pacote requer ARM64."
+    mountpoint -q /roms || fail "/roms não está montado."
+fi
+ports="$root/roms/ports"
+app="$root/opt/stark-manager"
+source="$ports/stark"
+installer="$ports/Instalar Stark Manager.sh"
+entry="$ports/Stark Manager.sh"
+binary="$app/stark"
+expected='@SHA256@'
+[ "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)" = "$ports" ] &&
+    [ "${0##*/}" = "Instalar Stark Manager.sh" ] && [ ! -L "$installer" ] ||
+    fail "Extraia os dois arquivos diretamente em Ports."
+[ -f "$source" ] && [ ! -L "$source" ] || fail "Payload stark ausente ou inválido."
+verify() { printf '%s  %s\n' "$expected" "$1" | sha256sum -c >/dev/null; }
+verify "$source" || fail "SHA-256 incorreto. Extraia novamente o ZIP."
+[ -d "$root/opt" ] && [ ! -L "$root/opt" ] && [ ! -L "$app" ] ||
+    fail "Destino de instalação inválido."
+temp=$(mktemp "$ports/.stark-entry.XXXXXX") || fail "Não foi possível preparar o atalho."
+launch_temp=
+bin_temp=
+cleanup() {
+    rc=$?
+    [ -z "$bin_temp" ] || admin rm -f -- "$bin_temp" || :
+    [ -z "$launch_temp" ] || rm -f -- "$launch_temp" || :
+    rm -f -- "$temp" || :
+    [ "$rc" -eq 0 ] || printf '%s\n' 'Instalação incompleta. Preserve o ZIP e tente novamente.' >&2
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+cat >"$temp" <<'STARK_PORT_ENTRY'
+@LAUNCHER@
+STARK_PORT_ENTRY
+
+check() {
+    [ ! -L "$2" ] || fail "Link simbólico preservado: $2"
+    if [ -e "$2" ]; then
+        [ -f "$2" ] && cmp -s "$1" "$2" || fail "Arquivo existente preservado: $2"
+    fi
+}
+check "$temp" "$entry"
+check "$source" "$binary"
+if [ ! -e "$binary" ]; then
+    admin install -d -m 0755 "$app"
+    bin_temp=$(admin mktemp "$app/.stark.XXXXXX")
+    admin install -m 0755 "$source" "$bin_temp"
+    admin mv -nT -- "$bin_temp" "$binary"
+fi
+check "$source" "$binary"
+[ -x "$binary" ] && verify "$binary" || fail "Não foi possível verificar o binário instalado."
+launch_temp=$(mktemp "$ports/.stark-publish.XXXXXX")
+install -m 0755 "$temp" "$launch_temp"
+mv -nT -- "$launch_temp" "$entry"
+check "$temp" "$entry"
+[ -x "$entry" ] || fail "Atalho não instalado."
+verify "$source" || fail "Payload mudou durante a instalação."
+rm -- "$source"
+rm -- "$installer"
+printf '%s\n' "Instalação concluída. Abra Stark Manager no menu Ports."
+
+# The installer has already published and verified both permanent files.
+# Only the real firmware menu invokes the refresh; DESTDIR is for fixtures.
+if [ -z "$root" ]; then
+    refresh_list || printf '%s\n' 'Instalado. Atualize a lista manualmente pelo EmulationStation.' >&2
+fi

@@ -390,6 +390,7 @@ func TestLibraryRefreshCountsROMsAndPackagesUnderMedia(t *testing.T) {
 			if !b.state.selectedVisible() || b.state.rows[b.state.console].name != "BGM" {
 				t.Fatalf("BGM should be visible in Outras pastas: %+v", b.state)
 			}
+			b.state.toggleUnknownFiles()
 			if files := b.state.fileItems(b.state.rows[b.state.console]); len(files) != 1 || files[0].title != "Faixa.ogg" {
 				t.Fatalf("BGM files should remain available: %+v", files)
 			}
@@ -410,21 +411,33 @@ func TestPackagePresentationAndSaveFilters(t *testing.T) {
 	if row.games[0].saves != 1 || row.games[0].content != ".sfc" || row.games[0].packagePending || !row.games[1].packagePending {
 		t.Fatalf("file presentation: %+v", row.games)
 	}
-	d := demo{real: true, gamesWithSaves: true}
-	if got := d.fileItems(row); len(got) != 1 || got[0].path != "one.zip" {
-		t.Fatalf("games with saves: %+v", got)
+	tests := []struct {
+		name string
+		view demo
+		want []string
+	}{
+		{"default", demo{}, []string{"one.zip", "two.zip"}},
+		{"games with saves", demo{gamesWithSaves: true}, []string{"one.zip"}},
+		{"mix saves and games", demo{showSaves: true}, []string{"one.zip", "two.zip", "one.srm"}},
+		{"saves only", demo{hideGames: true, showSaves: true}, []string{"one.srm"}},
+		{"mixed unknown", demo{showUnknown: true}, []string{"one.zip", "two.zip", "notes.txt"}},
+		{"only unknown", demo{showUnknown: true, onlyUnknown: true, hideGames: true}, []string{"notes.txt"}},
+		{"no files", demo{hideGames: true}, nil},
 	}
-	d.gamesWithSaves, d.showSaves = false, true
-	if got := d.fileItems(row); len(got) != 1 || got[0].path != "one.srm" {
-		t.Fatalf("save files: %+v", got)
-	}
-	d.showUnknown = true
-	if got := d.fileItems(row); len(got) != 1 || got[0].path != "notes.txt" {
-		t.Fatalf("unknown only: %+v", got)
-	}
-	d.mixUnknown = true
-	if got := d.fileItems(row); len(got) != 2 || got[0].path != "one.srm" || got[1].path != "notes.txt" {
-		t.Fatalf("mixed files: %+v", got)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.view.real = true
+			var paths []string
+			for _, item := range tc.view.fileItems(row) {
+				paths = append(paths, item.path)
+				if item.isSave != (item.path == "one.srm") {
+					t.Fatalf("incorrect save classification: %+v", item)
+				}
+			}
+			if !slices.Equal(paths, tc.want) {
+				t.Fatalf("files = %v, want %v", paths, tc.want)
+			}
+		})
 	}
 }
 

@@ -19,10 +19,11 @@ import (
 )
 
 type screen struct {
-	r       *sdl.Renderer
-	font    *sdl.Texture
-	x       int32
-	version string
+	r                       *sdl.Renderer
+	font                    *sdl.Texture
+	x                       int32
+	version                 string
+	extraWidth, extraHeight int32
 }
 
 type ink [3]uint8
@@ -101,16 +102,31 @@ func newScreen(r *sdl.Renderer) (screen, error) {
 	return screen{r: r, font: texture}, nil
 }
 
+func (s screen) width() int32  { return 640 + s.extraWidth }
+func (s screen) height() int32 { return 480 + s.extraHeight }
+
+// Keep the header and footer at the edges, and center the content between them.
+func (s screen) layoutY(y int32) int32 {
+	if y >= 402 {
+		return y + s.extraHeight
+	}
+	if y >= 74 {
+		return y + s.extraHeight/2
+	}
+	return y
+}
+
 func (s screen) color(c ink) { s.r.SetDrawColor(c[0], c[1], c[2], 255) }
 func (s screen) box(x, y, w, h int32, c ink) {
 	s.color(c)
-	s.r.FillRect(&sdl.Rect{X: x + s.x, Y: y, W: w, H: h})
+	s.r.FillRect(&sdl.Rect{X: x + s.x, Y: s.layoutY(y), W: w, H: h})
 }
 func (s screen) border(x, y, w, h int32, c ink) {
 	s.color(c)
-	s.r.DrawRect(&sdl.Rect{X: x + s.x, Y: y, W: w, H: h})
+	s.r.DrawRect(&sdl.Rect{X: x + s.x, Y: s.layoutY(y), W: w, H: h})
 }
 func (s screen) text(x, y, scale int32, c ink, text string) {
+	y = s.layoutY(y)
 	s.font.SetColorMod(c[0], c[1], c[2])
 	for _, char := range displayRunes(text) {
 		i := bitmapIndex(char)
@@ -128,14 +144,14 @@ func (s screen) text(x, y, scale int32, c ink, text string) {
 }
 
 func (s screen) backdrop(elapsed time.Duration) {
-	s.box(0, 0, 640, 480, background)
+	s.box(0, 0, s.width(), s.height(), background)
 	for i := 0; i < 4; i++ {
 		s.color(ink{19 + uint8(i)*2, 46 + uint8(i)*3, 57 + uint8(i)*4})
-		points := make([]sdl.Point, 81)
+		points := make([]sdl.Point, int(s.width())/8+1)
 		for j := range points {
 			x := float64(j * 8)
 			y := 334 + 14*float64(i) + 18*math.Sin(x/77+elapsed.Seconds()*0.85+float64(i)*0.64)
-			points[j] = sdl.Point{X: int32(x) + s.x, Y: int32(y)}
+			points[j] = sdl.Point{X: int32(x) + s.x, Y: s.layoutY(int32(y))}
 		}
 		s.r.DrawLines(points)
 	}
@@ -147,22 +163,23 @@ func (s screen) backdrop(elapsed time.Duration) {
 func (s screen) drawNavigation(n navigation, now time.Time, elapsed time.Duration) {
 	s.color(background)
 	s.r.Clear()
-	shift := int32(math.Round(640 * n.progress(now)))
-	if shift < 640 {
+	shift := int32(math.Round(float64(s.width()) * n.progress(now)))
+	if shift < s.width() {
 		s.x = -shift
-		s.r.SetClipRect(&sdl.Rect{X: s.x, W: 640, H: 480})
+		s.r.SetClipRect(&sdl.Rect{X: s.x, W: s.width(), H: s.height()})
 		s.drawHome(n.carouselPosition(now), n.options.Demo, elapsed)
 	}
 	if shift > 0 {
-		s.x = 640 - shift
-		s.r.SetClipRect(&sdl.Rect{X: s.x, W: 640, H: 480})
+		s.x = s.width() - shift
+		s.r.SetClipRect(&sdl.Rect{X: s.x, W: s.width(), H: s.height()})
 		switch {
 		case n.picker != nil:
 			s.drawPicker(*n.picker, elapsed)
 		case n.page == 1:
 			s.drawDiagnosis(*n.diagnosis, elapsed)
 		default:
-			s.draw(n.currentBrowser().state, elapsed)
+			d := n.currentBrowser().state
+			s.drawLibrary(d, elapsed, n.libraryContextPosition(now, d.focus))
 			if n.menu != nil {
 				s.drawLibraryMenu(*n.menu, n.browser)
 			}
@@ -175,20 +192,20 @@ func (s screen) drawNavigation(n navigation, now time.Time, elapsed time.Duratio
 		loadingCache := n.browser.loading && n.browser.autoCatalog
 		if d.activePath != "" || d.inspecting || libraryVisible || loadingCache {
 			s.x = 0
-			s.box(0, 458, 640, 22, panel)
+			s.box(0, 458, s.width(), 22, panel)
 			s.drawLibraryStatus(d)
 			if loadingCache && !d.cancelling {
-				s.box(0, 478, 640, 2, rule)
+				s.box(0, 478, s.width(), 2, rule)
 			}
 			if !d.cancelling && (d.activePath != "" || d.inspecting || loadingCache) &&
 				(!libraryVisible || d.expanded || loadingCache) {
-				s.box(412, 436, 204, 16, panel)
-				s.text(420, 437, 1, muted, "C/Start: cancelar análise")
+				s.box(412+s.extraWidth, 436, 204, 16, panel)
+				s.text(420+s.extraWidth, 437, 1, muted, "C/Start: cancelar análise")
 			}
 		}
 	}
 	if n.confirmExit {
-		s.x = 0
+		s.x = s.extraWidth / 2
 		s.rounded(129, 166, 382, 142, rule)
 		s.rounded(130, 167, 380, 140, panel)
 		s.text(159, 188, 1, white, "Quer mesmo sair do Stark Manager?")
@@ -206,8 +223,8 @@ func (s screen) drawHome(position float64, demoOnly bool, elapsed time.Duration)
 		item := (index%len(homeItems) + len(homeItems)) % len(homeItems)
 		offset := float64(index) - position
 		weight := 1 - min(1, math.Abs(offset))
-		w, h := int32(296+32*weight), int32(116+38*weight)
-		x := int32(320+330*offset) - w/2
+		w, h := int32(296+32*weight)+s.extraWidth/4, int32(116+38*weight)
+		x := int32(float64(s.width())/2+float64(330+s.extraWidth/4)*offset) - w/2
 		y := int32(229) - h/2
 		fill, edge, label := panel, rule, muted
 		if index == center {
@@ -236,8 +253,8 @@ func (s screen) drawHome(position float64, demoOnly bool, elapsed time.Duration)
 			s.text(x+(w-int32(len(displayRunes(hint)))*7)/2, y+83, 1, edge, hint)
 		}
 	}
-	s.box(0, 402, 640, 78, panel)
-	s.box(0, 402, 640, 1, rule)
+	s.box(0, 402, s.width(), 78, panel)
+	s.box(0, 402, s.width(), 1, rule)
 	s.text(24, 418, 1, white, "Esquerda / direita: navegar")
 	s.text(24, 437, 1, muted, "A / Enter: abrir    B / Esc: sair")
 	if s.version != "" {
@@ -246,7 +263,7 @@ func (s screen) drawHome(position float64, demoOnly bool, elapsed time.Duration)
 	}
 }
 
-func (s screen) draw(d demo, elapsed time.Duration) {
+func (s screen) drawLibrary(d demo, elapsed time.Duration, position float64) {
 	d.normalizeDemoSelection()
 	s.backdrop(elapsed)
 	if d.real {
@@ -262,10 +279,10 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 	}
 	if d.real {
 		s.text(41, 53, 1, accent, "Biblioteca")
-		s.text(520, 36, 1, accent, "SOMENTE LEITURA")
+		s.text(520+s.extraWidth, 36, 1, accent, "SOMENTE LEITURA")
 	} else {
 		s.text(41, 53, 1, muted, "Biblioteca de demonstracao")
-		s.text(520, 36, 1, accent, "DADOS FICTICIOS")
+		s.text(520+s.extraWidth, 36, 1, accent, "DADOS FICTICIOS")
 	}
 
 	systemsTitle := strings.ToUpper(systemViews[d.filter])
@@ -276,87 +293,28 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 		filesTitle = "JOGOS E PACOTES"
 	}
 	switch {
-	case d.showUnknown && !d.mixUnknown:
+	case d.showUnknown && (d.onlyUnknown || d.hideGames && !d.showSaves):
 		filesTitle = "ARQUIVOS DESCONHECIDOS"
 	case d.showUnknown:
 		filesTitle = "ARQUIVOS"
-	case d.showSaves && d.gamesWithSaves:
+	case d.showSaves && !d.hideGames:
 		filesTitle = "JOGOS E SAVES"
 	case d.showSaves:
 		filesTitle = "SAVES"
 	case d.gamesWithSaves:
 		filesTitle = "JOGOS COM SAVES"
+	case d.hideGames:
+		filesTitle = "ARQUIVOS"
 	}
 	if d.categories() != 1<<d.filter {
 		systemsTitle = "PASTAS"
 	}
-	s.column(24, 92, 163, systemsTitle, d.focus == 0)
-	s.column(199, 92, 191, filesTitle, d.focus == 1)
-	s.column(402, 92, 214, "RESUMO", false)
-
 	rows := d.items()
+	var selected *console
 	if d.selectedVisible() {
-		selected := rows[d.console]
-		var visible []int
-		cursor := 0
-		for i, row := range rows {
-			if d.rowVisible(row) {
-				if i == d.console {
-					cursor = len(visible)
-				}
-				visible = append(visible, i)
-			}
-		}
-		start := max(0, cursor-4)
-		for j := start; j < min(start+5, len(visible)); j++ {
-			i := visible[j]
-			y := 132 + int32(j-start)*39
-			title := fit(rows[i].name, 19)
-			if d.real {
-				s.systemRow(y, rows[i], i == d.console, d.focus == 0)
-			} else {
-				s.row(33, y, 145, title, i == d.console, d.focus == 0)
-			}
-		}
-		files := d.fileItems(selected)
-		start = max(0, d.game-4)
-		for i := start; i < min(start+5, len(files)); i++ {
-			file := files[i]
-			y := 132 + int32(i-start)*39
-			if i == d.game && d.focus == 1 {
-				runes := displayRunes(file.title)
-				distance := int32(len(runes)*7 - 23*7)
-				if offset := d.nameScroll.offset(distance, time.Since(d.nameScroll.started)); offset > 0 {
-					s.drawScrollingName(y, file, offset)
-					continue
-				}
-			}
-			s.rowLabel(208, y, 173, fit(file.title, 23), file.label, i == d.game, d.focus == 1)
-		}
-		if d.real && len(files) == 0 {
-			hint := "Sem jogos listados"
-			if d.showUnknown {
-				hint = "Sem desconhecidos listados"
-			} else if selected.otherFolder() {
-				hint = "Sem arquivos listados"
-			}
-			s.text(210, 140, 1, muted, hint)
-		}
-		if d.real {
-			s.inventoryDetails(d, selected)
-		} else if len(selected.games) > 0 {
-			g := selected.games[d.game]
-			s.box(414, 132, 190, 131, ink{23, 46, 61})
-			s.border(423, 141, 172, 113, rule)
-			s.text(487, 165, 3, accent, g.code)
-			s.text(449, 218, 1, muted, "CAPA ILUSTRATIVA")
-			s.text(414, 279, 2, white, g.title)
-			s.text(414, 314, 1, muted, "ORIGEM")
-			s.text(414, 333, 1, white, g.source)
-		}
-	} else if d.real {
-		s.text(34, 140, 1, muted, "Nenhuma pasta")
+		selected = &rows[d.console]
 	}
+	s.libraryCards(d, selected, systemsTitle, filesTitle, position)
 
 	if d.real {
 		controls := "F/LB: filtro | U/L3: desconhecidos"
@@ -375,13 +333,13 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 		}
 		s.text(24, 364, 1, muted, controls)
 		s.text(24, 383, 1, muted, fit(d.actionHint(), 68))
-		s.text(518, 383, 1, accent, "M/Select: menu")
+		s.text(518+s.extraWidth, 383, 1, accent, "M/Select: menu")
 	} else {
 		s.text(24, 373, 1, muted, "Setas / direcional: navegar")
 		s.text(325, 373, 1, muted, d.actionHint())
 	}
-	s.box(0, 402, 640, 78, panel)
-	s.box(0, 402, 640, 1, rule)
+	s.box(0, 402, s.width(), 78, panel)
+	s.box(0, 402, s.width(), 1, rule)
 	if d.real {
 		withGames, withoutGames, other, total := d.folderCounts()
 		s.text(24, 431, 1, muted, fmt.Sprintf("%d com jogos | %d sem jogos | %d outras | %d total", withGames, withoutGames, other, total))
@@ -398,24 +356,135 @@ func (s screen) draw(d demo, elapsed time.Duration) {
 	stage, progress := simulation(elapsed)
 	s.text(24, 418, 1, accent, "ANALISE SIMULADA")
 	s.text(177, 418, 1, white, stage)
-	s.text(577, 418, 1, white, fmt.Sprintf("%3d%%", progress))
-	s.box(24, 448, 592, 8, rule)
+	s.text(577+s.extraWidth, 418, 1, white, fmt.Sprintf("%3d%%", progress))
+	s.box(24, 448, s.width()-48, 8, rule)
 	if progress > 0 {
-		s.box(24, 448, int32(592*progress/100), 8, accent)
+		s.box(24, 448, (s.width()-48)*int32(progress)/100, 8, accent)
 	}
+}
+
+const (
+	libraryLeftX       = 24
+	libraryRightX      = 326
+	libraryCardWidth   = 290
+	libraryRowX        = libraryLeftX + 9
+	libraryRowWidth    = libraryCardWidth - 18
+	libraryNameColumns = 37
+)
+
+func (s screen) libraryCards(d demo, selected *console, systemsTitle, filesTitle string, position float64) {
+	if selected == nil {
+		position = 0
+	}
+
+	leftWidth := libraryCardWidth + s.extraWidth/2
+	var files []game
+	// Paint Jogos first so the departing Sistemas card still covers it.
+	// The viewport keeps Jogos inside its settled column during the reveal.
+	if position > 0 {
+		files = d.fileItems(*selected)
+		previous := s.r.GetClipRect()
+		viewport := sdl.Rect{X: s.x + libraryLeftX, Y: s.layoutY(92), W: leftWidth, H: 268}
+		visible := true
+		if !previous.Empty() {
+			viewport, visible = previous.Intersect(&viewport)
+		}
+		if visible {
+			games := s
+			games.x -= int32(math.Round(22 * (1 - position)))
+			title := fit(filesTitle+" · "+strings.ToUpper(selected.name), 39)
+			s.r.SetClipRect(&viewport)
+			games.column(libraryLeftX, 92, leftWidth, title, true)
+			games.systemFiles(d, *selected, files)
+			restoreClip(s.r, previous)
+		}
+	}
+	if position < 1 {
+		systems := s
+		systems.x -= int32(math.Round(float64(libraryLeftX+leftWidth) * position))
+		systems.column(libraryLeftX, 92, leftWidth, systemsTitle, true)
+		systems.systemRows(d)
+	}
+
+	// The right card stays anchored while its content changes with the view.
+	title := "RESUMO"
+	if position >= 0.5 {
+		title = "DETALHES"
+	}
+	detailView := title == "DETALHES"
+	if detailView && d.game >= 0 && d.game < len(files) && files[d.game].isSave {
+		title = saveHeading(*selected)
+	}
+	s.column(libraryRightX+s.extraWidth/2, 92, libraryCardWidth+s.extraWidth-s.extraWidth/2, title, false)
+	s.x += s.extraWidth / 2
+	if selected == nil {
+		return
+	}
+	if !detailView {
+		s.systemSummary(d, *selected)
+		return
+	}
+	s.systemHeading(d, *selected)
+	if d.game >= 0 && d.game < len(files) {
+		s.fileDetails(d, *selected, files[d.game])
+	}
+	if d.real {
+		s.systemTotals(*selected)
+	}
+}
+
+func (s screen) systemRows(d demo) {
+	if !d.selectedVisible() {
+		if d.real {
+			s.text(34, 140, 1, muted, "Nenhuma pasta")
+		}
+		return
+	}
+	rows := d.items()
+	var visible []int
+	cursor := 0
+	for i, row := range rows {
+		if d.rowVisible(row) {
+			if i == d.console {
+				cursor = len(visible)
+			}
+			visible = append(visible, i)
+		}
+	}
+	start := max(0, cursor-4)
+	for j := start; j < min(start+5, len(visible)); j++ {
+		i := visible[j]
+		y := 132 + int32(j-start)*39
+		if d.real {
+			s.systemRow(y, rows[i], i == d.console, true)
+		} else {
+			s.row(libraryRowX, y, s.libraryRowWidth(), fit(rows[i].name, s.libraryNameWidth()), i == d.console, true)
+		}
+	}
+}
+
+func saveHeading(row console) string {
+	name := row.system
+	if name == "" || row.unidentified {
+		name = row.name
+	}
+	return fit("SAVE · "+strings.ToUpper(name), 38)
 }
 
 func (s screen) drawGameDetails(d demo, row console, item game) {
 	section := "Detalhes do jogo"
-	if d.showUnknown || item.label == "Pacote não verificado" || row.otherFolder() {
+	if !item.isGame || item.label == "Pacote não verificado" || row.otherFolder() {
 		section = "Detalhes do arquivo"
+	}
+	if item.isSave {
+		section = saveHeading(row)
 	}
 	if !d.real {
 		section += " | Demonstração"
 	}
 	s.text(41, 53, 1, accent, section)
-	s.rounded(24, 89, 592, 283, panel)
-	for i, line := range textLines(item.title, 38) {
+	s.rounded(24, 89, s.width()-48, 283, panel)
+	for i, line := range textLines(item.title, 38+int(s.extraWidth)/14) {
 		s.text(42, 108+int32(i)*26, 2, white, line)
 		if i == 1 {
 			break
@@ -423,9 +492,12 @@ func (s screen) drawGameDetails(d demo, row console, item game) {
 	}
 	s.text(42, 174, 1, muted, fit("Sistema: "+row.name, 79))
 	s.text(42, 196, 1, white, fit("Origem: "+item.source, 79))
+	if item.isSave {
+		s.text(42, 212, 1, white, fit(fileFormat(item)+" | Tamanho: "+item.size, 79))
+	}
 	if item.path != "" {
 		s.text(42, 228, 1, accent, "Caminho")
-		for i, line := range textLines(item.path, 78) {
+		for i, line := range textLines(item.path, 78+int(s.extraWidth)/7) {
 			s.text(42, 247+int32(i)*15, 1, white, line)
 			if i == 3 {
 				break
@@ -457,8 +529,13 @@ var catalogDurationFormat = strings.NewReplacer(".", ",", "ms", " ms", "s", " s"
 func (s screen) drawCatalogSuccess(duration string, line int32) {
 	const label = "Catalogação concluída"
 	s.text(24, line, 1, completed, label)
-	y := line + 6
 	x := 24 + int32(len([]rune(label)))*7 + 10
+	s.successMark(x, line+6)
+	s.text(x+12, line, 1, completed, "| "+catalogDurationFormat.Replace(duration))
+}
+
+func (s screen) successMark(x, y int32) {
+	y = s.layoutY(y)
 	s.color(completed)
 	for dy := int32(-5); dy <= 5; dy++ {
 		dx := int32(math.Sqrt(float64(25 - dy*dy)))
@@ -472,7 +549,6 @@ func (s screen) drawCatalogSuccess(duration string, line int32) {
 	s.color(completed)
 	s.r.DrawLine(s.x+x-2, y, s.x+x-1, y+2)
 	s.r.DrawLine(s.x+x-1, y+2, s.x+x+3, y-2)
-	s.text(x+12, line, 1, completed, "| "+catalogDurationFormat.Replace(duration))
 }
 
 func (s screen) drawLibraryStatus(d demo) {
@@ -516,19 +592,19 @@ func (s screen) drawWideProgress(y int32, status string, done, total int) {
 	percent := fmt.Sprintf("%d%%", (100*done+total/2)/total)
 	s.text(24, y, 1, accent, fit(status, 78))
 	s.font.SetColorMod(255, 255, 255)
-	x := 616 - int32(len(percent))*9
+	x := s.width() - 24 - int32(len(percent))*9
 	for _, char := range percent {
 		i := bitmapIndex(char)
 		src := sdl.Rect{X: i % 16 * 7, Y: i / 16 * 13, W: 7, H: 13}
-		dst := sdl.Rect{X: s.x + x, Y: y - 1, W: 8, H: 15}
+		dst := sdl.Rect{X: s.x + x, Y: s.layoutY(y) - 1, W: 8, H: 15}
 		s.r.Copy(s.font, &src, &dst)
 		dst.X++
 		s.r.Copy(s.font, &src, &dst)
 		x += 9
 	}
-	const barWidth = 640
+	barWidth := s.width()
 	s.box(0, 478, barWidth, 2, rule)
-	if width := int32(barWidth * done / total); width > 0 {
+	if width := int32(int64(barWidth) * int64(done) / int64(total)); width > 0 {
 		s.box(0, 478, width, 2, accent)
 	}
 }
@@ -536,7 +612,11 @@ func (s screen) drawWideProgress(y int32, status string, done, total int) {
 func (s screen) drawLibraryMenu(menu libraryMenu, b *browser) {
 	s.rounded(12, 74, 360, 326, rule)
 	s.rounded(13, 75, 357, 324, panel)
-	title, y := "Opções da Biblioteca", int32(139)
+	if menu.stage == menuOptions && !menu.folder {
+		s.drawFilters(menu, b.state)
+		return
+	}
+	title, y := "Opções da pasta", int32(139)
 	switch menu.stage {
 	case menuScope, menuConfirm:
 		title = "Analisar pacotes compactados"
@@ -550,14 +630,41 @@ func (s screen) drawLibraryMenu(menu libraryMenu, b *browser) {
 			s.text(25, 176, 1, muted, "As próximas reaproveitam resultados válidos.")
 			y = 206
 		}
-	default:
-		if menu.folder {
-			title = "Opções da pasta"
-		}
 	}
 	s.text(25, 103, 1, white, title)
 	for i, item := range menu.entries(b.state) {
 		s.row(24, y+int32(i)*28, 334, item, menu.selected == i, true)
+	}
+	s.text(25, 371, 1, muted, "A/Enter: confirmar | B/Esc: voltar")
+}
+
+func (s screen) drawFilters(menu libraryMenu, d demo) {
+	s.text(25, 85, 1, white, "FILTROS")
+	s.text(25, 106, 1, accent, "PASTAS")
+	s.box(25, 186, 334, 1, rule)
+	s.text(25, 193, 1, accent, "ARQUIVOS")
+	s.box(25, 314, 334, 1, rule)
+
+	for i, item := range menu.entries(d) {
+		y := int32(122 + i*21)
+		switch {
+		case i == menuAnalyze:
+			y = 322
+		case i >= menuGames:
+			y = 209 + int32(i-menuGames)*21
+		}
+		color := white
+		if i == menu.selected {
+			s.box(24, y-2, 334, 18, active)
+			s.box(24, y-2, 3, 18, accent)
+		}
+		if menu.disabled(i, d) {
+			color = muted
+		}
+		s.text(32, y, 1, color, item)
+	}
+	if menu.note != "" {
+		s.text(25, 346, 1, muted, menu.note)
 	}
 	s.text(25, 371, 1, muted, "A/Enter: confirmar | B/Esc: voltar")
 }
@@ -591,11 +698,11 @@ func (s screen) drawPicker(p folderPicker, elapsed time.Duration) {
 		y := 117 + int32(i-start)*38
 		switch p.page {
 		case pickerMenu:
-			s.row(24, y+24, 592, pickerPlaces[i], i == p.selected, true)
+			s.row(24, y+24, s.width()-48, pickerPlaces[i], i == p.selected, true)
 		case pickerPrimarySettings:
-			s.row(24, y, 592, primaryActions[i], i == p.selected, true)
+			s.row(24, y, s.width()-48, primaryActions[i], i == p.selected, true)
 		case pickerPreviousRoots:
-			s.row(24, y, 592, fit(p.previousRoots[i], 81), i == p.selected, true)
+			s.row(24, y, s.width()-48, fit(p.previousRoots[i], 81+int(s.extraWidth)/7), i == p.selected, true)
 		case pickerDevices:
 			volume := p.listing.volumes[i]
 			kind := volume.name
@@ -606,7 +713,7 @@ func (s screen) drawPicker(p folderPicker, elapsed time.Duration) {
 			}
 			s.card(y, 36, kind, volume.path, volume.detail, i == p.selected)
 		case pickerDirectory:
-			s.row(24, y, 592, fit(dirs[i], 81), i == p.selected, true)
+			s.row(24, y, s.width()-48, fit(dirs[i], 81+int(s.extraWidth)/7), i == p.selected, true)
 		}
 	}
 	if end > start && p.page != pickerMenu {
@@ -624,7 +731,7 @@ func (s screen) drawPicker(p folderPicker, elapsed time.Duration) {
 		}
 		s.text(24, 117, 1, muted, hint)
 	}
-	s.box(0, 402, 640, 78, panel)
+	s.box(0, 402, s.width(), 78, panel)
 	controls := "Cima/baixo: selecionar | A/Enter: abrir | Esquerda: voltar"
 	if p.page == pickerDevices && p.selected < len(p.listing.volumes) && p.listing.volumes[p.selected].unavailable {
 		controls = "Cima/baixo: selecionar | Partição indisponível | Esquerda: voltar"
@@ -658,7 +765,7 @@ func (s screen) drawDiagnosis(d diagnosis, elapsed time.Duration) {
 	}
 	s.text(41, 53, 1, muted, fit(section, 80))
 	for i, tab := range diagnosticTabs {
-		s.row(24+int32(i)*194, 89, 184, tab, i == d.tab, true)
+		s.row(24+int32(i)*(194+s.extraWidth/3), 89, 184+s.extraWidth/3, tab, i == d.tab, true)
 	}
 	start, end, total := d.window()
 	switch {
@@ -685,12 +792,12 @@ func (s screen) drawDiagnosis(d diagnosis, elapsed time.Duration) {
 			s.text(34, 139, 1, muted, "Nenhum dado disponível")
 		}
 	default:
-		s.box(24, 129, 592, 260, panel)
+		s.box(24, 129, s.width()-48, 260, panel)
 		for i := start; i < end; i++ {
-			s.text(34, 139+int32(i-start)*15, 1, white, fit(d.lines[i], 81))
+			s.text(34, 139+int32(i-start)*15, 1, white, fit(d.lines[i], 81+int(s.extraWidth)/7))
 		}
 	}
-	s.box(0, 402, 640, 78, panel)
+	s.box(0, 402, s.width(), 78, panel)
 	hint := "Esquerda/direita: relatório | Cima/baixo: rolar | B/Esc: Início"
 	if len(d.parents) > 0 {
 		hint = "Cima/baixo: navegar | B/Esc: voltar"
@@ -704,14 +811,17 @@ func (s screen) drawDiagnosis(d diagnosis, elapsed time.Duration) {
 	}
 }
 
+func (s screen) libraryRowWidth() int32 { return libraryRowWidth + s.extraWidth/2 }
+func (s screen) libraryNameWidth() int  { return libraryNameColumns + int(s.extraWidth/2)/7 }
+
 func (s screen) drawScrollingName(y int32, file game, offset int32) {
-	s.rowLabel(208, y, 173, "", file.label, true, true)
+	s.rowLabel(libraryRowX, y, s.libraryRowWidth(), "", fit(file.label, s.libraryNameWidth()), true, true)
 	if file.label == "" {
 		y += 9
 	} else {
 		y += 2
 	}
-	clip := sdl.Rect{X: s.x + 217, Y: y, W: 23 * 7, H: 13}
+	clip := sdl.Rect{X: s.x + libraryRowX + 9, Y: s.layoutY(y), W: int32(s.libraryNameWidth() * 7), H: 13}
 	previous := s.r.GetClipRect()
 	if !previous.Empty() {
 		var visible bool
@@ -721,11 +831,15 @@ func (s screen) drawScrollingName(y int32, file game, offset int32) {
 		}
 	}
 	s.r.SetClipRect(&clip)
-	s.text(217-offset, y, 1, white, file.title)
+	s.text(libraryRowX+9-offset, y, 1, white, file.title)
+	restoreClip(s.r, previous)
+}
+
+func restoreClip(r *sdl.Renderer, previous sdl.Rect) {
 	if previous.Empty() {
-		s.r.SetClipRect(nil)
+		r.SetClipRect(nil)
 	} else {
-		s.r.SetClipRect(&previous)
+		r.SetClipRect(&previous)
 	}
 }
 
@@ -740,50 +854,116 @@ func fileFormat(g game) string {
 	return "Formato: " + format
 }
 
-func (s screen) inventoryDetails(d demo, row console) {
-	origin := row.origin
-	files := d.fileItems(row)
-	if d.game < len(files) {
-		g := files[d.game]
-		if g.source != "" {
-			origin = g.source
-		}
-		if d.focus == 1 {
-			s.text(414, 122, 1, white, fit(fileFormat(g), 27))
-			size := g.size
-			if size == "" {
-				size = "indisponível"
-			}
-			s.text(414, 136, 1, white, fit("Tamanho: "+size, 27))
-			if g.packagePending {
-				s.text(414, 177, 1, muted, "M/Select: analisar pacotes")
-			}
-			if g.label != "" {
-				s.text(414, 149, 1, accent, fit(g.label, 27))
+func (context screen) systemFiles(d demo, selected console, files []game) {
+	start := max(0, d.game-4)
+	for i := start; i < min(start+5, len(files)); i++ {
+		file := files[i]
+		y := 132 + int32(i-start)*39
+		if i == d.game && d.focus == 1 {
+			runes := displayRunes(file.title)
+			distance := int32((len(runes) - context.libraryNameWidth()) * 7)
+			if offset := d.nameScroll.offset(distance, time.Since(d.nameScroll.started)); offset > 0 {
+				context.drawScrollingName(y, file, offset)
+				continue
 			}
 		}
+		context.rowLabel(libraryRowX, y, context.libraryRowWidth(), fit(file.title, context.libraryNameWidth()), fit(file.label, context.libraryNameWidth()), i == d.game, true)
 	}
+	if len(files) == 0 {
+		context.text(libraryRowX+9, 140, 1, muted, "Nenhum arquivo corresponde")
+		context.text(libraryRowX+9, 156, 1, muted, "aos filtros")
+	}
+}
+
+func (s screen) fileDetails(d demo, row console, file game) {
+	if !d.real {
+		s.box(376, 161, 190, 110, ink{23, 46, 61})
+		s.border(385, 170, 172, 92, rule)
+		s.text(449, 180, 3, accent, file.code)
+		s.text(411, 230, 1, muted, "CAPA ILUSTRATIVA")
+		s.text(414, 283, 1, white, fit(file.title, 27))
+		s.text(414, 314, 1, muted, "ORIGEM")
+		s.text(414, 333, 1, white, fit(file.source, 27))
+		return
+	}
+	const x = libraryRightX + 12
+	y := int32(167)
+	lines := textLines(fileFormat(file), 38+int(s.extraWidth/2)/7)
+	for _, line := range lines[:min(len(lines), 3)] {
+		s.text(x, y, 1, white, line)
+		y += 14
+	}
+	size := file.size
+	if size == "" {
+		size = "indisponível"
+	}
+	sizeLine := "Tamanho: " + size
+	if file.isGame {
+		sizeLine += fmt.Sprintf(" | %d saves", file.saves)
+	}
+	s.text(x, y, 1, white, fit(sizeLine, 38+int(s.extraWidth/2)/7))
+	y += 15
+	if file.label != "" {
+		s.text(x, y, 1, accent, fit(file.label, 38+int(s.extraWidth/2)/7))
+		y += 15
+	}
+	if file.packagePending {
+		s.text(x, y, 1, muted, "M/Select: analisar pacotes")
+		y += 15
+	}
+	origin := file.source
+	if origin == "" {
+		origin = row.origin
+	}
+	if origin != "" {
+		s.text(x, y, 1, muted, fit("Origem: "+origin, 38+int(s.extraWidth/2)/7))
+	}
+}
+
+func (s screen) systemHeading(d demo, row console) {
+	const x = libraryRightX + 12
+	name := fit(row.name, 35)
+	s.text(x, 137, 1, white, name)
 	state := row.state
-	if row.unidentified && !row.pending {
-		state = "Sistema não identificado"
-	}
-	if d.activePath == row.path && d.activePath != "" {
+	switch {
+	case d.activePath != "" && d.activePath == row.path:
 		state = "Em análise"
+	case row.unidentified && !row.pending:
+		state = "Sistema não identificado"
+	case state == "Inventário analisado":
+		if row.hasInventory && !row.pending && !row.offline {
+			s.successMark(x+int32(len(displayRunes(name)))*7+9, 143)
+		}
+		state = ""
 	}
-	s.text(414, 164, 1, accent, fit(state, 27))
-	s.text(414, 190, 1, muted, "ORIGEM")
-	s.text(414, 211, 1, white, fit(origin, 27))
-	// The last part of the path helps distinguish backups with the same name.
+	if state != "" {
+		s.text(x, 152, 1, accent, fit(state, 38))
+	}
+}
+
+func (s screen) systemSummary(d demo, row console) {
+	const x = libraryRightX + 12
+	s.systemHeading(d, row)
+	if !d.real {
+		s.text(x, 173, 1, muted, fmt.Sprintf("%d jogos", len(row.games)))
+		return
+	}
+	s.text(x, 181, 1, muted, "ORIGEM")
+	s.text(x, 199, 1, white, fit(row.origin, 38))
 	path := displayRunes(row.path)
-	if len(path) > 27 {
-		path = append([]rune("..."), path[len(path)-24:]...)
+	if columns := 38 + int(s.extraWidth/2)/7; len(path) > columns {
+		path = append([]rune("..."), path[len(path)-columns+3:]...)
 	}
-	s.text(414, 233, 1, muted, string(path))
-	s.inventoryTotal(252, row.hasInventory, row.saveCount, "Saves", row.saveSize)
-	s.inventoryTotal(278, row.hasInventory, len(row.games), "Jogos", row.gameSize)
-	s.inventoryTotal(304, row.hasInventory, row.fileCount, "Total", row.total)
+	s.text(x, 217, 1, muted, string(path))
+	s.systemTotals(row)
+}
+
+func (s screen) systemTotals(row console) {
+	s.inventoryTotal(268, row.hasInventory, row.saveCount, "Saves", row.saveSize)
+	s.inventoryTotal(289, row.hasInventory, len(row.games), "Jogos", row.gameSize)
+	s.inventoryTotal(310, row.hasInventory, row.fileCount, "Total", row.total)
 	if row.cachedAt != "" {
-		s.text(414, 337, 1, muted, "Cache: "+row.cachedAt)
+		s.text(libraryRightX+12, 335, 1, muted, "Cache: "+row.cachedAt)
 	}
 }
 
@@ -805,8 +985,8 @@ func (s screen) inventoryTotal(y int32, known bool, count int, category, size st
 }
 
 func (s screen) meter(y int32, fraction float64) {
-	s.rounded(34, y+52, 570, 7, rule)
-	if bar := int32(570 * fraction); bar > 4 {
+	s.rounded(34, y+52, s.width()-70, 7, rule)
+	if bar := int32(float64(s.width()-70) * fraction); bar > 4 {
 		s.rounded(34, y+52, bar, 7, accent)
 	}
 }
@@ -822,15 +1002,15 @@ func (s screen) card(y, height int32, kind, title, detail string, selected bool)
 	if selected {
 		fill, label = active, white
 	}
-	s.rounded(24, y, 592, height, fill)
-	s.text(34, y, 1, label, fit(kind, 82))
-	s.text(34, y+11, 1, white, fit(title, 82))
-	s.text(34, y+22, 1, muted, fit(detail, 82))
+	s.rounded(24, y, s.width()-48, height, fill)
+	s.text(34, y, 1, label, fit(kind, 82+int(s.extraWidth)/7))
+	s.text(34, y+11, 1, white, fit(title, 82+int(s.extraWidth)/7))
+	s.text(34, y+22, 1, muted, fit(detail, 82+int(s.extraWidth)/7))
 }
 
 func (s screen) systemRow(y int32, row console, selected, focused bool) {
 	if selected {
-		s.box(33, y, 145, 38, active)
+		s.box(libraryRowX, y, s.libraryRowWidth(), 38, active)
 		if focused {
 			s.box(33, y, 3, 38, accent)
 		}
@@ -839,16 +1019,16 @@ func (s screen) systemRow(y int32, row console, selected, focused bool) {
 	if total == "" {
 		total = "não calculado"
 	}
-	s.text(42, y, 1, white, fit(row.name, 19))
+	s.text(42, y, 1, white, fit(row.name, s.libraryNameWidth()))
 	label := row.origin
 	if row.unidentified {
 		label = "Não identificado"
 	}
-	s.text(42, y+12, 1, muted, fit(label, 19))
+	s.text(42, y+12, 1, muted, fit(label, s.libraryNameWidth()))
 	if row.empty {
 		total += " | Vazia"
 	}
-	s.text(42, y+24, 1, muted, fit(total, 19))
+	s.text(42, y+24, 1, muted, fit(total, s.libraryNameWidth()))
 }
 
 func (s screen) column(x, y, w int32, title string, focused bool) {

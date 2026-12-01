@@ -14,6 +14,7 @@ type libraryMenu struct {
 	folder   bool
 	stage    int
 	path     string
+	note     string
 }
 
 const (
@@ -43,20 +44,50 @@ func (m libraryMenu) entries(d demo) []string {
 	if m.folder {
 		return []string{"Analisar pacotes compactados"}
 	}
-	items := make([]string, 0, 8)
+	items := make([]string, 0, menuAnalyze+1)
 	for i, label := range systemViews {
 		items = append(items, checkbox(d.categories()&(1<<i) != 0, label))
 	}
-	items = append(items, checkbox(d.showUnknown, "Mostrar arquivos desconhecidos"))
-	if d.showUnknown {
-		items = append(items, "  "+checkbox(!d.mixUnknown, "Somente arquivos desconhecidos"))
+	return append(items,
+		checkbox(!d.hideGames, "Jogos"),
+		"  "+checkbox(d.gamesWithSaves, "Somente jogos com saves"),
+		checkbox(d.showSaves, "Mostrar saves"),
+		checkbox(d.showUnknown, "Mostrar arquivos desconhecidos"),
+		"  "+checkbox(d.onlyUnknown, "Somente arquivos desconhecidos"),
+		"Analisar pacotes compactados")
+}
+
+const (
+	menuGames = len(systemViews) + iota
+	menuGamesWithSaves
+	menuSaves
+	menuUnknown
+	menuOnlyUnknown
+	menuAnalyze
+)
+
+func (m libraryMenu) disabled(index int, d demo) bool {
+	if m.stage != menuOptions || m.folder {
+		return false
 	}
-	return append(items, checkbox(d.gamesWithSaves, "Jogos com saves"), checkbox(d.showSaves, "Saves"), "Analisar pacotes compactados")
+	switch index {
+	case menuGames, menuSaves:
+		return d.onlyUnknown
+	case menuGamesWithSaves:
+		return d.hideGames || d.onlyUnknown
+	case menuOnlyUnknown:
+		return !d.showUnknown
+	default:
+		return false
+	}
 }
 
 func (m *libraryMenu) handle(a action, b *browser) (close bool) {
 	d := &b.state
 	items := m.entries(*d)
+	if a == up || a == down || a == confirm {
+		m.note = ""
+	}
 	switch a {
 	case up:
 		m.selected = max(0, m.selected-1)
@@ -91,18 +122,27 @@ func (m *libraryMenu) handle(a action, b *browser) (close bool) {
 					m.stage, m.selected = menuScope, 0
 				}
 			} else if m.selected < len(systemViews) {
-				d.toggleCategory(m.selected)
-			} else if m.selected == len(systemViews) {
-				d.toggleUnknownFiles()
-			} else if m.selected == len(items)-2 {
-				d.showSaves = !d.showSaves
-				d.resetFileSelection()
-			} else if m.selected == len(items)-3 {
-				d.gamesWithSaves = !d.gamesWithSaves
-				d.resetFileSelection()
-			} else {
-				d.mixUnknown = !d.mixUnknown
-				d.resetFileSelection()
+				if !d.toggleCategory(m.selected) {
+					m.note = "Mantenha pelo menos uma categoria de pasta."
+				}
+			} else if !m.disabled(m.selected, *d) {
+				switch m.selected {
+				case menuGames:
+					d.changeFileFilters(func() {
+						d.hideGames = !d.hideGames
+						if d.hideGames {
+							d.gamesWithSaves = false
+						}
+					})
+				case menuGamesWithSaves:
+					d.changeFileFilters(func() { d.gamesWithSaves = !d.gamesWithSaves })
+				case menuSaves:
+					d.changeFileFilters(func() { d.showSaves = !d.showSaves })
+				case menuUnknown:
+					d.toggleUnknownFiles()
+				case menuOnlyUnknown:
+					d.toggleOnlyUnknown()
+				}
 			}
 		}
 	}
@@ -124,6 +164,8 @@ type navigation struct {
 	started         time.Time
 	carouselStarted time.Time
 	carouselFrom    float64
+	contextStarted  time.Time
+	contextFrom     float64
 	carouselTo      int
 }
 
@@ -189,9 +231,12 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 			if n.page == 1 && n.diagnosis.back() {
 				return false
 			}
-			if n.page != 1 && n.currentBrowser().state.expanded {
-				n.currentBrowser().state.expanded = false
-				return false
+			if n.page != 1 {
+				d := &n.currentBrowser().state
+				if d.expanded || d.focus == 1 {
+					n.moveLibrary(d, back, now)
+					return false
+				}
 			}
 			if n.page == 0 && n.browser != nil {
 				n.browser.clearSuccess()
@@ -230,7 +275,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 					n.pickLibraryFolder()
 				}
 			default:
-				b.state.move(a)
+				n.moveLibrary(&b.state, a, now)
 			}
 		}
 		return false
@@ -274,6 +319,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 		default:
 			return false
 		}
+		n.contextStarted = time.Time{}
 		n.page = n.selected
 		n.slide(true, now)
 	case back:
@@ -325,6 +371,26 @@ func (n navigation) carouselPosition(now time.Time) float64 {
 	}
 	t := min(1, max(0, float64(now.Sub(n.carouselStarted))/float64(carouselDuration)))
 	return n.carouselFrom + (float64(n.carouselTo)-n.carouselFrom)*t*t*(3-2*t)
+}
+
+const libraryContextDuration = 160 * time.Millisecond
+
+func (n *navigation) moveLibrary(d *demo, a action, now time.Time) {
+	before := d.focus
+	position := n.libraryContextPosition(now, before)
+	d.move(a)
+	if before != d.focus {
+		n.contextStarted, n.contextFrom = now, position
+	}
+}
+
+func (n navigation) libraryContextPosition(now time.Time, focus int) float64 {
+	target := float64(focus)
+	if n.contextStarted.IsZero() {
+		return target
+	}
+	t := min(1, max(0, float64(now.Sub(n.contextStarted))/float64(libraryContextDuration)))
+	return n.contextFrom + (target-n.contextFrom)*t*t*(3-2*t)
 }
 
 func (n navigation) currentBrowser() *browser {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestSDLFrameAndKeyboard(t *testing.T) {
 	if state.focus != 1 {
 		t.Fatal("Enter did not advance focus")
 	}
-	view.draw(state, 7*time.Second)
+	view.drawLibrary(state, 7*time.Second, 1)
 	var pixel [4]byte
 	area := sdl.Rect{X: 50, Y: 450, W: 1, H: 1}
 	if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
@@ -58,9 +59,40 @@ func TestSDLFrameAndKeyboard(t *testing.T) {
 	if pixel != [4]byte{104, 232, 206, 255} {
 		t.Fatalf("progress bar pixel = %v", pixel)
 	}
+	// At mid-transition, the games highlight has emerged on the right,
+	// while the departing systems panel still covers the left side.
+	libraryPixels := []struct {
+		focus    int
+		position float64
+		x, y     int32
+		want     ink
+	}{
+		{0, 0, 610, 200, panel},
+		{1, 0.5, 610, 200, panel},
+		{1, 1, 610, 200, panel},
+		{0, 0, 250, 132, active},
+		{0, 0, 317, 140, background},
+		{1, 0.5, 50, 166, active},
+		{1, 0.5, 250, 132, active},
+		{1, 1, 250, 132, active},
+		{1, 1, 50, 166, panel},
+	}
+	for _, sample := range libraryPixels {
+		view.drawLibrary(demo{real: true, focus: sample.focus, rows: []console{{
+			name: "n64", games: []game{{title: "Atlas"}},
+		}}}, 0, sample.position)
+		area.X, area.Y = sample.x, sample.y
+		if err := r.ReadPixels(&area, uint32(sdl.PIXELFORMAT_RGBA32), unsafe.Pointer(&pixel[0]), 4); err != nil {
+			t.Fatal(err)
+		}
+		want := [4]byte{sample.want[0], sample.want[1], sample.want[2], 255}
+		if pixel != want {
+			t.Fatalf("library position %.1f pixel (%d,%d) = %v, want %v", sample.position, sample.x, sample.y, pixel, want)
+		}
+	}
 	r.Present()
-	view.draw(demo{real: true, status: "Biblioteca nao encontrada"}, 0)
-	view.draw(demo{real: true, rows: []console{{name: "GB", state: "Pasta vazia"}}}, 0)
+	view.drawLibrary(demo{real: true, status: "Biblioteca nao encontrada"}, 0, 0)
+	view.drawLibrary(demo{real: true, rows: []console{{name: "GB", state: "Pasta vazia"}}}, 0, 0)
 	for _, sample := range []struct {
 		name                                string
 		index, folders, verified, fileTotal int
@@ -292,5 +324,74 @@ func TestVerticalControllerReleasesAndClearsOnFocusLoss(t *testing.T) {
 	c.update(&sdl.WindowEvent{Event: sdl.WINDOWEVENT_FOCUS_LOST}, now)
 	if c.vertical.tick(now.Add(time.Second)) != 0 {
 		t.Fatal("focus loss did not clear held input")
+	}
+}
+
+func TestDesktopWindowGeometry(t *testing.T) {
+	primary := sdl.Rect{X: 0, Y: 32, W: 2560, H: 1408}
+	secondary := sdl.Rect{X: -1920, W: 1920, H: 1040}
+	displays := []sdl.Rect{primary, secondary}
+	if got := initialWindowGeometry(displays, windowGeometry{}); got != (windowGeometry{640, 384, 1280, 704}) {
+		t.Fatalf("first opening: %+v", got)
+	}
+	saved := windowGeometry{-1600, 200, 1250, 640}
+	path := filepath.Join(t.TempDir(), "stark-manager", desktopWindowFile)
+	if err := saveWindowGeometry(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	read, err := loadWindowGeometry(path)
+	if err != nil || read != saved {
+		t.Fatalf("saved geometry: %+v (%v)", read, err)
+	}
+	if got := initialWindowGeometry(displays, read); got != saved {
+		t.Fatalf("window should reopen on its previous monitor: %+v", got)
+	}
+	if got := initialWindowGeometry(displays[:1], read); got != (windowGeometry{655, 416, 1250, 640}) {
+		t.Fatalf("window should be visible after disconnecting its monitor: %+v", got)
+	}
+	if got := initialWindowGeometry(nil, windowGeometry{}); got.Width != 640 || got.Height != 480 {
+		t.Fatalf("fallback/K36 size: %+v", got)
+	}
+}
+
+func TestLogicalCanvasFitsAspect(t *testing.T) {
+	for _, tc := range []struct{ width, height, wantW, wantH int32 }{
+		{640, 480, 640, 480}, {1920, 1080, 853, 480},
+		{2560, 1080, 1137, 480}, {720, 1080, 640, 960},
+	} {
+		w, h := logicalCanvas(tc.width, tc.height)
+		if w != tc.wantW || h != tc.wantH {
+			t.Fatalf("%dx%d canvas = %dx%d, want %dx%d", tc.width, tc.height, w, h, tc.wantW, tc.wantH)
+		}
+	}
+}
+
+func TestSDLFullscreenRestoresWindow(t *testing.T) {
+	if os.Getenv("SDL_VIDEODRIVER") != "dummy" {
+		t.Skip("use SDL_VIDEODRIVER=dummy for the headless SDL smoke test")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		t.Fatal(err)
+	}
+	defer sdl.Quit()
+	window, err := sdl.CreateWindow("test", 95, 60, 700, 410, sdl.WINDOW_RESIZABLE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer window.Destroy()
+	before := readWindowGeometry(window)
+	if err := toggleFullscreen(window, before); err != nil {
+		t.Fatal(err)
+	}
+	if normalWindow(window) {
+		t.Fatal("F11 did not enter desktop fullscreen")
+	}
+	if err := toggleFullscreen(window, before); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWindowGeometry(window); !normalWindow(window) || got != before {
+		t.Fatalf("windowed geometry = %+v, want %+v", got, before)
 	}
 }

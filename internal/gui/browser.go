@@ -15,6 +15,7 @@ import (
 type Options struct {
 	Version     string
 	Demo, Debug bool
+	K36         bool
 	Load        func() LibraryView
 	Reload      func(string) LibraryView
 	ChangeRoot  func(string) (LibraryView, error)
@@ -517,10 +518,11 @@ func inventoryRow(folder library.BrowserFolder) console {
 		for _, item := range system.Files {
 			paths[item.Path] = struct{}{}
 			if item.Category == "saves" {
-				row.saveFiles = append(row.saveFiles, game{title: filepath.Base(item.Path), source: folder.Origin, path: item.Path, size: fileSize(item.Path)})
+				row.saveFiles = append(row.saveFiles, game{isSave: true, title: filepath.Base(item.Path), source: folder.Origin, path: item.Path, size: fileSize(item.Path)})
+				continue
 			}
 			if row.otherFolder() {
-				if item.Category == library.UnverifiedPackage {
+				if item.Category == library.UnverifiedPackage || item.Category == "unknown" {
 					continue
 				}
 				row.files = append(row.files, packageInfo(game{title: filepath.Base(item.Path), source: folder.Origin, path: item.Path, size: fileSize(item.Path)}))
@@ -534,9 +536,15 @@ func inventoryRow(folder library.BrowserFolder) console {
 	for _, ports := range snapshot.Ports {
 		for _, file := range ports.Files {
 			paths[file.Path] = struct{}{}
-			row.files = append(row.files, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path, size: fileSize(file.Path)})
-			if file.Category == "unknown" {
-				row.unknown = append(row.unknown, game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path, size: fileSize(file.Path)})
+			item := game{title: filepath.Base(file.Path), source: folder.Origin, path: file.Path, size: fileSize(file.Path)}
+			switch file.Category {
+			case "unknown":
+				row.unknown = append(row.unknown, item)
+			case "saves":
+				item.isSave = true
+				row.saveFiles = append(row.saveFiles, item)
+			default:
+				row.files = append(row.files, item)
 			}
 		}
 	}

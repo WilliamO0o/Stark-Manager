@@ -5,12 +5,14 @@ Linux-based retro handheld consoles.
 
 O Stark Manager foi criado por Will Stark (O Mestre da Impressão 3D).
 
-## Baixar Stark Manager v0.5.4 experimental
+## Baixar Stark Manager v0.5.5 experimental
 
-- [Kinhank K36 / ARM64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/stark-manager-v0.5.4-k36-arm64.zip)
-- [Ubuntu / AMD64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/stark-manager_0.5.4_amd64.deb)
-- [Checksums SHA-256](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/SHA256SUMS)
-- [Notas e instruções](https://github.com/WilliamO0o/Stark-Manager/releases/tag/v0.5.4)
+- [Kinhank K36 / ARM64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.5/stark-manager-v0.5.5-k36-arm64.zip)
+- [Ubuntu / AMD64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.5/stark-manager_0.5.5_amd64.deb)
+- [Checksums SHA-256](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.5/SHA256SUMS)
+- [Notas e instruções](https://github.com/WilliamO0o/Stark-Manager/releases/tag/v0.5.5)
+
+Veja o [guia da interface SDL2](docs/gui.md) para os controles, filtros e modos de janela.
 
 ## 🎯 Project Goals
 
@@ -37,8 +39,8 @@ devices, game saves and backups.
 - Compatible Linux-based handheld systems
 
 ## 📌 Development Status
-A pré-release experimental v0.5.4 é um marco da Biblioteca. A interface foi
-validada visualmente no Ubuntu. A validação física desta versão no K36
+A pré-release experimental v0.5.5 reorganiza a Biblioteca e a janela do PC. A base foi
+validada visualmente no Ubuntu na v0.5.4. A validação física da v0.5.5 no K36
 continua pendente. Consulte as notas acima para instalação e verificação.
 
 A v0.4.3 corrige a compilação em checkouts limpos dos comandos

@@ -4,7 +4,7 @@ package gui
 import "time"
 
 type game struct {
-	packagePending, isGame                          bool
+	packagePending, isGame, isSave                  bool
 	title, source, code, path, label, size, content string
 	saves                                           int
 }
@@ -44,21 +44,21 @@ const (
 )
 
 type demo struct {
-	libraryRoot, libraryLocation          string
-	canChangeRoot                         bool
-	console, game, focus                  int
-	real, busy, inspecting                bool
-	rows                                  []console
-	status, note                          string
-	activePath                            string
-	started                               time.Time
-	cancelling, showUnknown, expanded     bool
-	filter, categoryMask                  int
-	mixUnknown, showSaves, gamesWithSaves bool
-	selection                             map[int]librarySelection
-	catalogIndex, catalogTotal            int
-	verified, fileTotal                   int
-	nameScroll                            nameScroll
+	libraryRoot, libraryLocation                      string
+	canChangeRoot                                     bool
+	console, game, focus                              int
+	real, busy, inspecting                            bool
+	rows                                              []console
+	status, note                                      string
+	activePath                                        string
+	started                                           time.Time
+	cancelling, showUnknown, expanded                 bool
+	filter, categoryMask                              int
+	onlyUnknown, showSaves, gamesWithSaves, hideGames bool
+	selection                                         map[int]librarySelection
+	catalogIndex, catalogTotal                        int
+	verified, fileTotal                               int
+	nameScroll                                        nameScroll
 }
 
 func (d demo) items() []console {
@@ -105,14 +105,15 @@ func (d demo) folderCounts() (withGames, withoutGames, other, total int) {
 
 func (d demo) actionHint() string {
 	hint := "B/Esc: Início"
+	if d.focus == 1 {
+		hint = "B/Esc: sistemas"
+	}
 	if d.selectedVisible() {
 		row := d.items()[d.console]
-		if len(d.fileItems(row)) != 0 {
-			if d.focus == 0 {
-				hint = "A/Enter: arquivos | " + hint
-			} else {
-				hint = "A/Enter: detalhes | " + hint
-			}
+		if d.focus == 0 {
+			hint = "A/Enter: abrir pasta | " + hint
+		} else if len(d.fileItems(row)) != 0 {
+			hint = "A/Enter: detalhes | " + hint
 		}
 		if d.real && !d.busy && !row.offline && row.system != "" {
 			hint += " | R/X: atualizar"
@@ -149,50 +150,54 @@ func (d demo) categories() int {
 	return d.categoryMask & 7
 }
 
-func (d *demo) toggleCategory(category int) {
+func (d *demo) toggleCategory(category int) bool {
+	next := d.categories() ^ (1 << category)
+	if next == 0 {
+		return false
+	}
 	d.rememberSelection()
-	d.categoryMask = (d.categories() ^ (1 << category)) | 8
+	current, hasCurrent := d.selection[d.categories()]
+	d.categoryMask = next
+	if _, exists := d.selection[next]; hasCurrent && !exists {
+		d.selection[next] = current
+	}
 	d.restoreSelection()
+	return true
 }
 
 func (d demo) fileItems(row console) []game {
-	if d.real && d.showUnknown && !d.mixUnknown {
+	if !d.real {
+		return row.games
+	}
+	if d.showUnknown && d.onlyUnknown {
 		return row.unknown
 	}
 	files := row.games
 	if row.files != nil {
 		files = row.files
 	}
-	if d.real && (d.gamesWithSaves || d.showSaves || d.showUnknown) {
-		var filtered []game
-		switch {
-		case d.gamesWithSaves:
+	if !d.hideGames && !d.gamesWithSaves && !d.showSaves && !d.showUnknown {
+		return files
+	}
+	var filtered []game
+	if !d.hideGames {
+		if d.gamesWithSaves {
 			for _, game := range row.games {
 				if game.saves > 0 {
 					filtered = append(filtered, game)
 				}
 			}
-		case !d.showSaves:
+		} else {
 			filtered = append(filtered, files...)
 		}
-		if d.showSaves {
-			filtered = append(filtered, row.saveFiles...)
-		}
-		if d.showUnknown {
-			seen := make(map[string]bool, len(filtered))
-			for _, file := range filtered {
-				seen[file.path] = true
-			}
-			for _, file := range row.unknown {
-				if !seen[file.path] {
-					filtered = append(filtered, file)
-					seen[file.path] = true
-				}
-			}
-		}
-		return filtered
 	}
-	return files
+	if d.showSaves {
+		filtered = append(filtered, row.saveFiles...)
+	}
+	if d.showUnknown {
+		filtered = append(filtered, row.unknown...)
+	}
+	return filtered
 }
 
 func (d *demo) setFilter(view int) {
@@ -203,16 +208,43 @@ func (d *demo) setFilter(view int) {
 	}
 }
 
-func (d *demo) toggleUnknownFiles() {
-	d.showUnknown = !d.showUnknown
-	d.resetFileSelection()
+func (d *demo) changeFileFilters(change func()) {
+	var previous game
+	if d.selectedVisible() {
+		files := d.fileItems(d.rows[d.console])
+		if d.game >= 0 && d.game < len(files) {
+			previous = files[d.game]
+		}
+	}
+	change()
+	d.game, d.expanded = 0, false
+	if previous.path == "" || !d.selectedVisible() {
+		return
+	}
+	for i, item := range d.fileItems(d.rows[d.console]) {
+		if item.path == previous.path {
+			d.game = i
+			break
+		}
+	}
 }
 
-func (d *demo) resetFileSelection() {
-	d.game, d.expanded = 0, false
-	if d.selectedVisible() && len(d.fileItems(d.rows[d.console])) == 0 {
-		d.focus = 0
-	}
+func (d *demo) toggleUnknownFiles() {
+	d.changeFileFilters(func() {
+		d.showUnknown = !d.showUnknown
+		if !d.showUnknown {
+			d.onlyUnknown = false
+		}
+	})
+}
+
+func (d *demo) toggleOnlyUnknown() {
+	d.changeFileFilters(func() {
+		d.onlyUnknown = !d.onlyUnknown
+		if d.onlyUnknown {
+			d.hideGames, d.showSaves, d.gamesWithSaves = true, false, false
+		}
+	})
 }
 
 func (d *demo) move(a action) (quit bool) {
@@ -234,7 +266,7 @@ func (d *demo) move(a action) (quit bool) {
 		if d.selectedVisible() {
 			files := d.fileItems(rows[d.console])
 			switch {
-			case d.focus == 0 && len(files) > 0:
+			case d.focus == 0:
 				d.focus = 1
 			case d.focus == 1 && a == confirm && d.game < len(files):
 				d.expanded = true
@@ -321,7 +353,7 @@ func (d *demo) normalizeDemoSelection() {
 	}
 	games := d.items()[d.console].games
 	d.game = min(max(0, d.game), max(0, len(games)-1))
-	if len(games) == 0 || d.focus < 0 || d.focus > 1 {
+	if d.focus < 0 || d.focus > 1 {
 		d.focus, d.expanded = 0, false
 	}
 }
