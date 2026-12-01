@@ -1,0 +1,8 @@
+Package: stark-manager
+Version: 0.5.4
+Architecture: amd64
+Maintainer: Stark Manager contributors
+Section: utils
+Priority: optional
+Depends: libc6 (>= 2.34), libsdl2-2.0-0
+Description: Navegador SDL2 e diagnóstico de bibliotecas

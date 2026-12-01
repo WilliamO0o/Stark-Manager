@@ -5,12 +5,12 @@ Linux-based retro handheld consoles.
 
 O Stark Manager foi criado por Will Stark (O Mestre da Impressão 3D).
 
-## Baixar Stark Manager v0.5.3
+## Baixar Stark Manager v0.5.4 experimental
 
-- [Kinhank K36 / ARM64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/stark-manager-v0.5.3-k36-arm64.zip)
-- [Ubuntu / AMD64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/stark-manager_0.5.3_amd64.deb)
-- [Checksums SHA-256](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.3/SHA256SUMS)
-- [Notas e instruções](https://github.com/WilliamO0o/Stark-Manager/releases/tag/v0.5.3)
+- [Kinhank K36 / ARM64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/stark-manager-v0.5.4-k36-arm64.zip)
+- [Ubuntu / AMD64](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/stark-manager_0.5.4_amd64.deb)
+- [Checksums SHA-256](https://github.com/WilliamO0o/Stark-Manager/releases/download/v0.5.4/SHA256SUMS)
+- [Notas e instruções](https://github.com/WilliamO0o/Stark-Manager/releases/tag/v0.5.4)
 
 ## 🎯 Project Goals
 
@@ -37,6 +37,9 @@ devices, game saves and backups.
 - Compatible Linux-based handheld systems
 
 ## 📌 Development Status
+A pré-release experimental v0.5.4 é um marco da Biblioteca. A interface foi
+validada visualmente no Ubuntu. A validação física desta versão no K36
+continua pendente. Consulte as notas acima para instalação e verificação.
 
 A v0.4.3 corrige a compilação em checkouts limpos dos comandos
 `compare` e `formats`. A comparação de backups locais é somente leitura
