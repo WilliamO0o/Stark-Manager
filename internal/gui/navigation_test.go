@@ -51,13 +51,22 @@ func TestNavigationRestoresLibraryAndLoadsOnce(t *testing.T) {
 		t.Fatalf("fixture did not select a scrolled system: %+v", saved)
 	}
 
+	if n.handle(back, now) || !n.inLibrary || first.state.focus != 0 || first.state.console != saved.console {
+		t.Fatal("back from games should restore the systems view and selection")
+	}
+	n.handle(confirm, now)
+	if !reflect.DeepEqual(first.state, saved) {
+		t.Fatal("reopening the system should restore its selected game")
+	}
+	n.handle(back, now)
 	if n.handle(back, now) || n.inLibrary || n.selected != 0 {
-		t.Fatal("back should restore the home carousel")
+		t.Fatal("back from systems should restore the home carousel")
 	}
 	now = now.Add(slideDuration)
 	n.handle(confirm, now)
+	saved.focus = 0
 	if n.browser != first || !reflect.DeepEqual(n.browser.state, saved) || len(loads) != 1 {
-		t.Fatal("reopening should reuse the browser, selection, and scroll")
+		t.Fatal("reopening should reuse the browser and show the systems view")
 	}
 	// Back at home opens confirmation once the return animation is complete.
 	n.handle(back, now.Add(slideDuration))
@@ -163,8 +172,12 @@ func TestGameDetailsKeepsBrowserSelectionAndCancelHint(t *testing.T) {
 	}
 	empty := demo{real: true, rows: []console{{system: "gb", path: "/fixture/gb"}}}
 	empty.move(confirm)
-	if empty.focus != 0 || empty.expanded {
-		t.Fatal("confirm entered an empty list")
+	empty.move(confirm)
+	if empty.focus != 1 || empty.expanded {
+		t.Fatal("an empty folder should open without an expandable file")
+	}
+	if empty.move(back) || empty.focus != 0 {
+		t.Fatal("back from an empty folder should return to systems")
 	}
 }
 
@@ -354,5 +367,26 @@ func TestLibraryMenuAppliesExistingFiltersAndReturnsFocus(t *testing.T) {
 	n.handle(unknownFiles, now)
 	if d.showUnknown {
 		t.Fatal("the direct unknown-files shortcut should also update the shared state")
+	}
+}
+
+func TestLibraryContextTransitionCanReverse(t *testing.T) {
+	n := navigation{inLibrary: true, browser: &browser{state: demo{real: true, rows: []console{
+		{system: "gba", path: "/fixture/gba", games: []game{{title: "Atlas"}, {title: "Signal"}}},
+	}}}}
+	now := time.Unix(100, 0)
+	n.handle(confirm, now)
+	d := &n.browser.state
+	half := now.Add(libraryContextDuration / 2)
+	n.handle(down, half)
+	if d.game != 1 || n.libraryContextPosition(half, d.focus) != 0.5 {
+		t.Fatal("navigation should work while the cards are moving")
+	}
+	n.handle(back, half)
+	if d.focus != 0 || d.game != 1 || n.libraryContextPosition(half, d.focus) != 0.5 {
+		t.Fatal("the systems card should reverse from its current position")
+	}
+	if n.libraryContextPosition(half.Add(libraryContextDuration), d.focus) != 0 {
+		t.Fatal("transition should finish at the systems view")
 	}
 }

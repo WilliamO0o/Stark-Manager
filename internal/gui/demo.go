@@ -105,14 +105,15 @@ func (d demo) folderCounts() (withGames, withoutGames, other, total int) {
 
 func (d demo) actionHint() string {
 	hint := "B/Esc: Início"
+	if d.focus == 1 {
+		hint = "B/Esc: sistemas"
+	}
 	if d.selectedVisible() {
 		row := d.items()[d.console]
-		if len(d.fileItems(row)) != 0 {
-			if d.focus == 0 {
-				hint = "A/Enter: arquivos | " + hint
-			} else {
-				hint = "A/Enter: detalhes | " + hint
-			}
+		if d.focus == 0 {
+			hint = "A/Enter: abrir pasta | " + hint
+		} else if len(d.fileItems(row)) != 0 {
+			hint = "A/Enter: detalhes | " + hint
 		}
 		if d.real && !d.busy && !row.offline && row.system != "" {
 			hint += " | R/X: atualizar"
@@ -210,9 +211,6 @@ func (d *demo) toggleUnknownFiles() {
 
 func (d *demo) resetFileSelection() {
 	d.game, d.expanded = 0, false
-	if d.selectedVisible() && len(d.fileItems(d.rows[d.console])) == 0 {
-		d.focus = 0
-	}
 }
 
 func (d *demo) move(a action) (quit bool) {
@@ -234,7 +232,7 @@ func (d *demo) move(a action) (quit bool) {
 		if d.selectedVisible() {
 			files := d.fileItems(rows[d.console])
 			switch {
-			case d.focus == 0 && len(files) > 0:
+			case d.focus == 0:
 				d.focus = 1
 			case d.focus == 1 && a == confirm && d.game < len(files):
 				d.expanded = true
@@ -321,7 +319,7 @@ func (d *demo) normalizeDemoSelection() {
 	}
 	games := d.items()[d.console].games
 	d.game = min(max(0, d.game), max(0, len(games)-1))
-	if len(games) == 0 || d.focus < 0 || d.focus > 1 {
+	if d.focus < 0 || d.focus > 1 {
 		d.focus, d.expanded = 0, false
 	}
 }

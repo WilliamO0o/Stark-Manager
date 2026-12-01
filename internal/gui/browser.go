@@ -15,6 +15,7 @@ import (
 type Options struct {
 	Version     string
 	Demo, Debug bool
+	K36         bool
 	Load        func() LibraryView
 	Reload      func(string) LibraryView
 	ChangeRoot  func(string) (LibraryView, error)

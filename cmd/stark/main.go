@@ -319,7 +319,7 @@ func runGUI(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	options := gui.Options{Version: version, Demo: *demo, Debug: *debug}
+	options := gui.Options{Version: version, Demo: *demo, Debug: *debug, K36: *k36}
 	if !*demo {
 		configureGUI(&options, os.DirFS("/"), folder, *k36)
 	}

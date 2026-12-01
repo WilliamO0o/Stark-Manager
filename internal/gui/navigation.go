@@ -124,6 +124,8 @@ type navigation struct {
 	started         time.Time
 	carouselStarted time.Time
 	carouselFrom    float64
+	contextStarted  time.Time
+	contextFrom     float64
 	carouselTo      int
 }
 
@@ -189,9 +191,12 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 			if n.page == 1 && n.diagnosis.back() {
 				return false
 			}
-			if n.page != 1 && n.currentBrowser().state.expanded {
-				n.currentBrowser().state.expanded = false
-				return false
+			if n.page != 1 {
+				d := &n.currentBrowser().state
+				if d.expanded || d.focus == 1 {
+					n.moveLibrary(d, back, now)
+					return false
+				}
 			}
 			if n.page == 0 && n.browser != nil {
 				n.browser.clearSuccess()
@@ -230,7 +235,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 					n.pickLibraryFolder()
 				}
 			default:
-				b.state.move(a)
+				n.moveLibrary(&b.state, a, now)
 			}
 		}
 		return false
@@ -274,6 +279,7 @@ func (n *navigation) handle(a action, now time.Time) (quit bool) {
 		default:
 			return false
 		}
+		n.contextStarted = time.Time{}
 		n.page = n.selected
 		n.slide(true, now)
 	case back:
@@ -325,6 +331,26 @@ func (n navigation) carouselPosition(now time.Time) float64 {
 	}
 	t := min(1, max(0, float64(now.Sub(n.carouselStarted))/float64(carouselDuration)))
 	return n.carouselFrom + (float64(n.carouselTo)-n.carouselFrom)*t*t*(3-2*t)
+}
+
+const libraryContextDuration = 160 * time.Millisecond
+
+func (n *navigation) moveLibrary(d *demo, a action, now time.Time) {
+	before := d.focus
+	position := n.libraryContextPosition(now, before)
+	d.move(a)
+	if before != d.focus {
+		n.contextStarted, n.contextFrom = now, position
+	}
+}
+
+func (n navigation) libraryContextPosition(now time.Time, focus int) float64 {
+	target := float64(focus)
+	if n.contextStarted.IsZero() {
+		return target
+	}
+	t := min(1, max(0, float64(now.Sub(n.contextStarted))/float64(libraryContextDuration)))
+	return n.contextFrom + (target-n.contextFrom)*t*t*(3-2*t)
 }
 
 func (n navigation) currentBrowser() *browser {
